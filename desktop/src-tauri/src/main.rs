@@ -51,13 +51,15 @@ async fn main() {
         ..Default::default()
     };
 
-    let core = SynoCore::new(config).await.expect("Failed to create SynoCore");
-    core.start().await.expect("Failed to start SynoCore");
-
-    let statuses = Statuses::default();
-    let app_state = AppState { core: core.clone(), statuses: statuses.clone() };
-
     tauri::Builder::default()
+        // Precisa ser o primeiro: abrir o syno de novo só mostra a janela que já existe.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
@@ -66,8 +68,17 @@ async fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_store::Builder::new().build())
-        .manage(app_state)
         .setup(move |app| {
+            // Só aqui, depois de saber que é a única instância: o banco aceita um processo por vez.
+            let core = tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    let core = SynoCore::new(config).await?;
+                    core.start().await?;
+                    Ok::<_, syno_core::SynoError>(core)
+                })
+            })?;
+            let statuses = Statuses::default();
+            app.manage(AppState { core: core.clone(), statuses: statuses.clone() });
             setup_window(app.handle())?;
             setup_tray(app.handle())?;
             // Sem suporte a atalhos globais (ex.: Wayland), o app continua abrindo.

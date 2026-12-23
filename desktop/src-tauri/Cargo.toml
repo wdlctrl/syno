@@ -26,6 +26,7 @@ dirs = { workspace = true }
 mime = { workspace = true }
 url = { workspace = true }
 hostname = { workspace = true }
+base64 = { workspace = true }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 tauri-plugin-autostart = "2.0"
 tauri-plugin-clipboard-manager = "2.0"

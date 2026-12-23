@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use syno_core::*;
-use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Message, Platform};
+use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Message, Notification, NotificationAction, Platform};
 use tempfile::TempDir;
 use tokio::sync::broadcast::Receiver;
 use tokio::time::timeout;
@@ -476,4 +476,67 @@ async fn private_key_file_is_owner_only() {
     let _a = device("a", &dir).await;
     let mode = std::fs::metadata(dir.path().join("syno.redb")).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
+}
+
+async fn next_message(events: &mut Receiver<CoreEvent>) -> Message {
+    timeout(WAIT, async {
+        loop {
+            if let CoreEvent::Message { message, .. } = events.recv().await.unwrap() {
+                return *message;
+            }
+        }
+    })
+    .await
+    .expect("mensagem não chegou")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notifications_are_mirrored_answered_and_dismissed() {
+    let (dp, dc) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (phone, pc) = (device("phone", &dp).await, device("pc", &dc).await);
+    let phone_id = pair(&phone, &pc).await.id;
+    let pc_id = pc.identity().get_identity().await.unwrap().id;
+    let (mut on_phone, mut on_pc) = (phone.subscribe(), pc.subscribe());
+
+    // Vem desligado, e ligar só no PC não basta.
+    assert!(pc.send_message(phone_id, Message::NotificationsRequest).await.is_err());
+    pc.toggle_feature(phone_id, Capability::Notifications, true).await.unwrap();
+    let e = pc.deliver(phone_id, Message::NotificationsRequest, WAIT).await.unwrap_err();
+    assert!(matches!(e, SynoError::PermissionDenied(_)), "{e}");
+    phone.toggle_feature(pc_id, Capability::Notifications, true).await.unwrap();
+
+    let item = Notification {
+        id: "0|chat|1".into(),
+        package: "chat".into(),
+        app: "Chat".into(),
+        title: "Ana".into(),
+        text: "chegou?".into(),
+        icon: Some(vec![137, 80, 78, 71]),
+        actions: vec![NotificationAction { id: "0|Responder".into(), title: "Responder".into(), reply: true }],
+        timestamp: chrono::Utc::now(),
+        dismissible: true,
+        alert: true,
+    };
+    pc.deliver(phone_id, Message::NotificationsRequest, WAIT).await.unwrap();
+    assert!(matches!(next_message(&mut on_phone).await, Message::NotificationsRequest));
+    phone.broadcast(Message::NotificationList { granted: true, items: vec![item.clone()] }).await;
+    match next_message(&mut on_pc).await {
+        Message::NotificationList { granted: true, items } => assert_eq!(items, vec![item.clone()]),
+        other => panic!("{other:?}"),
+    }
+
+    let act = |reply: Option<&str>| Message::NotificationAction {
+        id: item.id.clone(), action_id: "0|Responder".into(), reply: reply.map(Into::into),
+    };
+    pc.deliver(phone_id, act(Some("sim")), WAIT).await.unwrap();
+    assert!(matches!(next_message(&mut on_phone).await, Message::NotificationAction { reply: Some(r), .. } if r == "sim"));
+    pc.deliver(phone_id, Message::NotificationRemoved { id: item.id.clone() }, WAIT).await.unwrap();
+    assert!(matches!(next_message(&mut on_phone).await, Message::NotificationRemoved { id } if id == item.id));
+
+    // Cada parte se desliga sozinha; desligar as notificações desliga tudo.
+    phone.toggle_feature(pc_id, Capability::NotificationReply, false).await.unwrap();
+    assert!(pc.deliver(phone_id, act(Some("de novo")), WAIT).await.is_err());
+    pc.deliver(phone_id, act(None), WAIT).await.unwrap();
+    phone.toggle_feature(pc_id, Capability::Notifications, false).await.unwrap();
+    assert!(pc.deliver(phone_id, act(None), WAIT).await.is_err());
 }

@@ -33,8 +33,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +80,8 @@ fun MainScreen(
     onSelect: (String) -> Unit,
     onRemove: (String) -> Unit,
     onToggle: (String, Boolean) -> Unit,
+    onOpenNotificationAccess: () -> Unit,
+    onMuteApp: (String, Boolean) -> Unit,
     onSendClipboard: () -> Unit,
     onSendFiles: () -> Unit,
     onCancelTransfer: (String) -> Unit,
@@ -126,7 +126,7 @@ fun MainScreen(
                 when (page) {
                     0 -> Devices(state, query, onSelect, onRemove, onOpenPairing)
                     1 -> Features(state, query, onToggle)
-                    else -> Settings()
+                    else -> Settings(state, query, onOpenNotificationAccess, onMuteApp)
                 }
             }
             state.transfers.forEach { TransferRow(it) { onCancelTransfer(it.id) } }
@@ -249,27 +249,38 @@ private fun FeatureRow(feature: Feature, onToggle: (Boolean) -> Unit) {
             Text(featureLabel(feature.key), style = sans(15, weight = if (feature.enabled) FontWeight.Medium else FontWeight.Normal))
             Text(if (feature.available) "disponível" else "ainda não disponível", style = mono())
         }
-        Switch(
-            checked = feature.enabled,
-            onCheckedChange = onToggle,
-            enabled = feature.available,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = SynoColors.fg,
-                checkedTrackColor = SynoColors.accent,
-                uncheckedThumbColor = SynoColors.muted,
-                uncheckedTrackColor = SynoColors.fill,
-                uncheckedBorderColor = SynoColors.border,
-            ),
-        )
+        SynoSwitch(feature.enabled, onToggle, feature.available)
     }
 }
 
 @Composable
-private fun Settings() {
+private fun NotificationSettings(state: SynoState, query: String, onOpenAccess: () -> Unit, onMute: (String, Boolean) -> Unit) {
+    SynoCard("notificações no PC") {
+        if (!state.notificationAccess) {
+            Text("o Android pede que você dê ao syno o acesso às notificações", style = mono())
+            SynoButton("dar acesso", onOpenAccess, accent = true)
+            return@SynoCard
+        }
+        Text("o que estiver desligado aqui não sai do telefone", style = mono())
+        val apps = state.notificationApps.filter { it.label.contains(query, ignoreCase = true) }
+        if (apps.isEmpty()) Text("os apps aparecem aqui quando mandarem uma notificação", style = mono())
+        apps.forEach { app ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(app.label, style = sans(15), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                SynoSwitch(!app.muted, { onMute(app.id, !it) })
+            }
+        }
+        Text("tirar o acesso do syno", style = mono(color = SynoColors.accent), modifier = Modifier.clickable(onClick = onOpenAccess).padding(vertical = 12.dp))
+    }
+}
+
+@Composable
+private fun Settings(state: SynoState, query: String, onOpenAccess: () -> Unit, onMute: (String, Boolean) -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        NotificationSettings(state, query, onOpenAccess, onMute)
         SynoCard("privacidade") {
             listOf(
                 "conexões apenas na rede local",

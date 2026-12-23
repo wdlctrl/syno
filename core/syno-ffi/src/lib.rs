@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use syno_core::{CoreEvent, FileError, SynoConfig, SynoCore, SynoError, TransferState};
-use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Message, Platform};
+use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Message, Notification, NotificationAction, Platform};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -113,6 +113,28 @@ pub struct Status {
     pub wifi_dbm: Option<i32>,
 }
 
+/// Os campos são explicados em `syno_protocol::Notification`.
+#[derive(uniffi::Record)]
+pub struct PhoneNotification {
+    pub id: String,
+    pub package: String,
+    pub app: String,
+    pub title: String,
+    pub text: String,
+    pub icon: Option<Vec<u8>>,
+    pub actions: Vec<PhoneAction>,
+    pub timestamp_ms: i64,
+    pub dismissible: bool,
+    pub alert: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct PhoneAction {
+    pub id: String,
+    pub title: String,
+    pub reply: bool,
+}
+
 #[derive(uniffi::Enum)]
 pub enum Event {
     Paired { name: String },
@@ -122,6 +144,10 @@ pub enum Event {
     /// Um PC quer o estado do aparelho agora; responda com `publish_status`.
     StatusRequested,
     TransferChanged { transfer: Transfer },
+    /// Um PC quer a lista agora; responda com `publish_notifications`.
+    NotificationsRequested,
+    NotificationDismissed { id: String },
+    NotificationActed { id: String, action_id: String, reply: Option<String> },
 }
 
 /// Chamado em uma thread do Rust.
@@ -255,7 +281,21 @@ impl SynoNode {
             memory_free: status.memory_free,
             wifi_dbm: status.wifi_dbm,
         });
-        self.run(move |core| async move { core.broadcast(message).await; Ok(()) }).await
+        self.broadcast(message).await
+    }
+
+    /// Envia tudo o que está no aparelho a quem estiver com o recurso ligado.
+    pub async fn publish_notifications(&self, granted: bool, items: Vec<PhoneNotification>) -> Result<()> {
+        let items = items.into_iter().map(Into::into).collect();
+        self.broadcast(Message::NotificationList { granted, items }).await
+    }
+
+    pub async fn post_notification(&self, item: PhoneNotification) -> Result<()> {
+        self.broadcast(Message::NotificationPosted(item.into())).await
+    }
+
+    pub async fn remove_notification(&self, id: String) -> Result<()> {
+        self.broadcast(Message::NotificationRemoved { id }).await
     }
 
     /// Assume o descritor, que é fechado aqui dê certo ou não. Só retorna quando
@@ -292,6 +332,10 @@ impl SynoNode {
 }
 
 impl SynoNode {
+    async fn broadcast(&self, message: Message) -> Result<()> {
+        self.run(move |core| async move { core.broadcast(message).await; Ok(()) }).await
+    }
+
     /// Roda no nosso runtime: quem chama é uma corrotina, fora do tokio.
     async fn run<T, F>(&self, task: impl FnOnce(Arc<SynoCore>) -> F) -> Result<T>
     where
@@ -301,6 +345,25 @@ impl SynoNode {
         runtime().spawn(task(self.core.clone())).await
             .map_err(|e| SynoException::Failed(format!("erro interno: {e}")))?
             .map_err(Into::into)
+    }
+}
+
+impl From<PhoneNotification> for Notification {
+    fn from(n: PhoneNotification) -> Self {
+        Self {
+            id: n.id,
+            package: n.package,
+            app: n.app,
+            title: n.title,
+            text: n.text,
+            icon: n.icon,
+            actions: n.actions.into_iter()
+                .map(|a| NotificationAction { id: a.id, title: a.title, reply: a.reply })
+                .collect(),
+            timestamp: chrono::DateTime::from_timestamp_millis(n.timestamp_ms).unwrap_or_else(chrono::Utc::now),
+            dismissible: n.dismissible,
+            alert: n.alert,
+        }
     }
 }
 
@@ -329,6 +392,9 @@ fn translate(event: CoreEvent) -> Option<Event> {
         CoreEvent::Message { message, .. } => match *message {
             Message::ClipboardText { content, .. } => Some(Event::TextReceived { text: content }),
             Message::DeviceStatusRequest => Some(Event::StatusRequested),
+            Message::NotificationsRequest => Some(Event::NotificationsRequested),
+            Message::NotificationRemoved { id } => Some(Event::NotificationDismissed { id }),
+            Message::NotificationAction { id, action_id, reply } => Some(Event::NotificationActed { id, action_id, reply }),
             _ => None,
         },
         CoreEvent::Transfer(t) => Some(Event::TransferChanged {

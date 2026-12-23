@@ -3,10 +3,10 @@ use syno_core::{CoreEvent, SynoCore, Transfer, TransferState};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::broadcast::error::RecvError;
-use syno_protocol::{DeviceInfo, Capability, Message, Notification, Conversation, ClipboardItem, FileEntry};
+use syno_protocol::{DeviceInfo, Capability, Message, Conversation, ClipboardItem, FileEntry};
 use uuid::Uuid;
 use std::sync::Arc;
-use crate::{StatusSnapshot, Statuses};
+use crate::{notifications::{self, Notifications}, StatusSnapshot, Statuses};
 
 pub fn emit_device_paired(app: &AppHandle, device: &DeviceInfo) {
     let _ = app.emit("device-paired", device);
@@ -14,20 +14,6 @@ pub fn emit_device_paired(app: &AppHandle, device: &DeviceInfo) {
 
 pub fn emit_device_removed(app: &AppHandle, device_id: Uuid) {
     let _ = app.emit("device-removed", device_id);
-}
-
-pub fn emit_notification_received(app: &AppHandle, device_id: Uuid, notification: &Notification) {
-    let _ = app.emit("notification-received", serde_json::json!({
-        "deviceId": device_id,
-        "notification": notification
-    }));
-}
-
-pub fn emit_notification_removed(app: &AppHandle, device_id: Uuid, id: &str) {
-    let _ = app.emit("notification-removed", serde_json::json!({
-        "deviceId": device_id,
-        "id": id
-    }));
 }
 
 pub fn emit_message_received(app: &AppHandle, device_id: Uuid, conversation: &Conversation) {
@@ -106,7 +92,7 @@ pub fn emit_device_status(app: &AppHandle, device_id: Uuid, snapshot: &StatusSna
 }
 
 /// Repassa os eventos do núcleo para a interface.
-pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statuses) {
+pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statuses, notifications: Notifications) {
     let mut events = core.subscribe();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -118,9 +104,12 @@ pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statu
                             if let Err(e) = core.send_message(device_id, Message::DeviceStatusRequest).await {
                                 tracing::debug!("estado não pedido a {device_id}: {e}");
                             }
+                            if let Err(e) = notifications::request(&core, device_id).await {
+                                tracing::debug!("notificações não pedidas a {device_id}: {e}");
+                            }
                         });
                     }
-                    forward(&app, &statuses, event);
+                    forward(&app, &statuses, &notifications, event);
                 }
                 Err(RecvError::Lagged(n)) => tracing::warn!("{n} eventos perdidos"),
                 Err(RecvError::Closed) => break,
@@ -129,7 +118,7 @@ pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statu
     });
 }
 
-fn forward(app: &AppHandle, statuses: &Statuses, event: CoreEvent) {
+fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, event: CoreEvent) {
     match event {
         CoreEvent::Paired { device } => emit_device_paired(app, &device),
         CoreEvent::PairingLocked => {
@@ -141,7 +130,12 @@ fn forward(app: &AppHandle, statuses: &Statuses, event: CoreEvent) {
         CoreEvent::Disconnected { device_id } => {
             let _ = app.emit("device-disconnected", device_id);
         }
-        CoreEvent::Refused { device_id, capability } => emit_capability_changed(app, device_id, capability, false),
+        CoreEvent::Refused { device_id, capability } => {
+            if capability == Capability::Notifications {
+                notifications.forget(device_id);
+            }
+            emit_capability_changed(app, device_id, capability, false);
+        }
         CoreEvent::Transfer(transfer) => {
             if transfer.incoming && matches!(transfer.state, TransferState::Done { .. }) {
                 // A janela pode estar fechada na bandeja.
@@ -163,6 +157,9 @@ fn forward(app: &AppHandle, statuses: &Statuses, event: CoreEvent) {
                 statuses.lock().unwrap().insert(device_id, snapshot.clone());
                 emit_device_status(app, device_id, &snapshot);
             }
+            Message::NotificationList { granted, items } => notifications.replace(app, device_id, granted, items),
+            Message::NotificationPosted(n) => notifications.post(app, device_id, n),
+            Message::NotificationRemoved { id } => notifications.remove(app, device_id, &id),
             _ => {}
         },
     }

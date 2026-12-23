@@ -42,7 +42,12 @@ class MainActivity : ComponentActivity() {
                     notices = syno.notices,
                     onSelect = { syno.select(it) },
                     onRemove = { syno.remove(it) },
-                    onToggle = { key, enabled -> syno.setFeature(key, enabled) },
+                    onToggle = { key, enabled ->
+                        syno.setFeature(key, enabled)
+                        if (key == "Notifications" && enabled && !state.notificationAccess) openNotificationAccess()
+                    },
+                    onOpenNotificationAccess = ::openNotificationAccess,
+                    onMuteApp = { id, muted -> syno.muteApp(id, muted) },
                     onSendClipboard = ::sendClipboard,
                     onSendFiles = { pickFiles.launch("*/*") },
                     onCancelTransfer = { syno.cancelTransfer(it) },
@@ -58,7 +63,10 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         SynoService.start(this)
+        syno.refreshNotificationAccess()
     }
+
+    private fun openNotificationAccess() = startActivity(NotificationListener.settings(this))
 
     /** O Android só deixa ler o clipboard com o app em primeiro plano. */
     private fun sendClipboard() {

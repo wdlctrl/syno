@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,9 @@ data class SynoState(
     val pairing: Pairing? = null,
     /** Só as que estão em andamento ou esperando a conexão voltar. */
     val transfers: List<Transfer> = emptyList(),
+    /** O usuário deu ao syno o acesso às notificações nos ajustes do Android. */
+    val notificationAccess: Boolean = false,
+    val notificationApps: List<NotificationApp> = emptyList(),
 ) {
     val selected: Device? get() = devices.find { it.id == selectedId }
 }
@@ -67,6 +71,22 @@ class SynoRepository(private val app: Context) : EventListener {
 
     private val _received = MutableSharedFlow<ReceivedFile>(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val received = _received.asSharedFlow()
+
+    private val choices = NotificationChoices(app)
+    private val notificationSignal = Channel<Unit>(Channel.CONFLATED)
+    private val notificationLock = Mutex()
+    /** O que os PCs já sabem; nulo enquanto não houver o que comparar. */
+    private var mirrored: Map<String, Mirrored>? = null
+
+    init {
+        launch {
+            for (signal in notificationSignal) {
+                // Os apps costumam mexer em várias de uma vez.
+                delay(150)
+                syncNotifications()
+            }
+        }
+    }
 
     private suspend fun node(): SynoNode = nodeLock.withLock {
         node ?: withContext(Dispatchers.IO) {
@@ -112,6 +132,7 @@ class SynoRepository(private val app: Context) : EventListener {
         node().setFeature(id, key, enabled)
         refresh()
         if (key == "Battery" && enabled) publishStatus()
+        if (key == "Notifications" && enabled) publishNotifications()
     }
 
     fun remove(id: String) = launch {
@@ -128,6 +149,51 @@ class SynoRepository(private val app: Context) : EventListener {
             null
         }
         status?.let { node().publishStatus(it) }
+    }
+
+    // ---- Notificações ----
+
+    fun notificationsChanged() {
+        notificationSignal.trySend(Unit)
+    }
+
+    /** Relê o acesso, que muda fora do app, e a lista de apps. */
+    fun refreshNotificationAccess() = launch {
+        _state.update { it.copy(notificationAccess = NotificationListener.isGranted(app), notificationApps = choices.all()) }
+    }
+
+    fun muteApp(id: String, muted: Boolean) {
+        choices.setMuted(id, muted)
+        refreshNotificationAccess()
+        notificationsChanged()
+    }
+
+    private fun publishNotifications() = launch { syncNotifications(everything = true) }
+
+    /** Manda só a diferença, ou tudo quando um PC pede ou o acesso muda. */
+    private suspend fun syncNotifications(everything: Boolean = false) = notificationLock.withLock {
+        val listener = NotificationListener.current
+        val now = listener?.read(choices)?.associateBy { it.item.id }
+        val before = mirrored
+        mirrored = now
+        refreshNotificationAccess()
+        try {
+            if (everything || now == null || before == null) {
+                node().publishNotifications(NotificationListener.isGranted(app), now?.values?.map { it.item }.orEmpty())
+                return@withLock
+            }
+            (before.keys - now.keys).forEach { node().removeNotification(it) }
+            // Da mais antiga para a mais nova, para os avisos saírem na ordem.
+            now.values.reversed().forEach { new ->
+                val old = before[new.item.id]
+                if (old != null && old.item.sameAs(new.item)) return@forEach
+                val fresh = old == null || (!new.alertsOnce && old.item.text != new.item.text)
+                node().postNotification(new.item.copy(alert = new.audible && fresh))
+            }
+        } catch (e: SynoException) {
+            // Quem reconectar pede a lista inteira.
+            Log.w("syno", "notificações não enviadas", e)
+        }
     }
 
     // ---- Pareamento ----
@@ -281,6 +347,13 @@ class SynoRepository(private val app: Context) : EventListener {
                 }
                 Event.ConnectionChanged -> refresh()
                 Event.StatusRequested -> publishStatus()
+                Event.NotificationsRequested -> publishNotifications()
+                is Event.NotificationDismissed -> NotificationListener.current?.dismiss(event.id)
+                is Event.NotificationActed -> {
+                    val done = NotificationListener.current?.act(event.id, event.actionId, event.reply) ?: false
+                    // A notificação mudou no caminho: o PC precisa ver como ela está.
+                    if (!done) publishNotifications()
+                }
                 is Event.TransferChanged -> {}
                 is Event.TextReceived -> {
                     withContext(Dispatchers.Main) {

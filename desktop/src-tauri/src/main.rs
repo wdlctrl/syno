@@ -9,11 +9,13 @@ use uuid::Uuid;
 
 mod commands;
 mod events;
+mod notifications;
 mod tray;
 mod window;
 
 use commands::*;
 use events::*;
+use notifications::Notifications;
 use tray::*;
 use window::*;
 
@@ -30,6 +32,7 @@ type Statuses = Arc<Mutex<HashMap<Uuid, StatusSnapshot>>>;
 struct AppState {
     core: Arc<SynoCore>,
     statuses: Statuses,
+    notifications: Notifications,
 }
 
 /// Passado pela abertura automática: o app começa só na bandeja.
@@ -85,14 +88,15 @@ async fn main() {
                 })
             })?;
             let statuses = Statuses::default();
-            app.manage(AppState { core: core.clone(), statuses: statuses.clone() });
+            let notifications = Notifications::default();
+            app.manage(AppState { core: core.clone(), statuses: statuses.clone(), notifications: notifications.clone() });
             setup_window(app.handle())?;
             setup_tray(app.handle())?;
             // Sem suporte a atalhos globais (ex.: Wayland), o app continua abrindo.
             if let Err(e) = setup_global_shortcuts(app.handle()) {
                 tracing::warn!("atalho global indisponível: {e}");
             }
-            start_event_listener(app.handle().clone(), core, statuses);
+            start_event_listener(app.handle().clone(), core, statuses, notifications);
             if !std::env::args().any(|a| a == HIDDEN_ARG) {
                 if let Some(window) = app.get_webview_window("main") {
                     window.show()?;
@@ -117,8 +121,9 @@ async fn main() {
             send_files,
             cancel_transfer,
             get_notifications,
+            request_notifications,
             dismiss_notification,
-            reply_notification,
+            act_on_notification,
             get_messages,
             send_message,
             start_screen_mirror,

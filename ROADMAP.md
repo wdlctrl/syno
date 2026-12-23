@@ -3,7 +3,7 @@
 O que já existe, o que vem depois e o que ainda precisa ser decidido.
 Criado em 23/12/2026.
 
-O protocolo prevê 43 recursos e **4 funcionam**: pareamento, texto copiado, envio de arquivos e estado do telefone. Os outros 39 estão distribuídos nas etapas abaixo. A ordem é uma proposta e pode mudar.
+O protocolo prevê 43 recursos e **7 funcionam**: pareamento, texto copiado, envio de arquivos, estado do telefone e notificações (ver, usar as ações e responder). Os outros 36 estão distribuídos nas etapas abaixo. A ordem é uma proposta e pode mudar.
 
 Esforço: **P** pequeno, **M** médio, **G** grande. É uma comparação entre os itens, não um prazo.
 
@@ -27,7 +27,7 @@ Para usar o syno todo dia sem o `tauri dev`.
 
 - [x] **P** Juntar `icone-novo` no `main`
 - [x] **P** Gerar e instalar o `.deb`, conferindo o ícone na dock e na bandeja do Pop!_OS
-- [ ] **P** Abrir junto com o computador
+- [x] **P** Abrir junto com o computador
 - [x] **P** Trocar o destaque verde pelo laranja da suite, no desktop e no Android
 - [x] **P** Criar os arquivos de licença e o `CONTRIBUTING.md`
 
@@ -37,11 +37,12 @@ Para usar o syno todo dia sem o `tauri dev`.
 
 Preenche os espaços "em breve" da tela inicial. Notificações e mídia usam a mesma permissão do Android, então vale fazer as duas juntas.
 
-- [ ] **M** Notificações do telefone no PC, com escolha de quais apps aparecem
-- [ ] **P** Dispensar, usar as ações e responder pelo PC
+- [x] **M** Notificações do telefone no PC, com escolha de quais apps aparecem
+- [x] **P** Dispensar, usar as ações e responder pelo PC
 - [ ] **M** Controles de mídia: o que está tocando, pausar, avançar, volume
 - [ ] **P** Tocar o telefone para achá-lo
 - [ ] **P** Silêncio e lanterna
+- [ ] **P** Abrir o syno sozinho quando o telefone liga ou o app é atualizado (hoje é preciso abri-lo uma vez)
 - [ ] **P** Linha do tempo que não se perde ao fechar o app
 
 **Limite do Android:** um app comum não pode ligar ou desligar Wi-Fi, Bluetooth e hotspot nas versões recentes. Esses três botões do painel devem sair ou só abrir a tela de ajustes no telefone.

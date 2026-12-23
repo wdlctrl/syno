@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import NotificationsCard from './NotificationsCard.vue';
 import {
   celsius, memoryGb, storageGb, wifiLabel,
-  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type TimelineEntry,
+  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type PhoneNotifications, type TimelineEntry,
 } from '../api';
 
 const props = defineProps<{
@@ -14,9 +15,12 @@ const props = defineProps<{
   refused: boolean;
   capabilities: Record<string, CapabilityStatus>;
   timeline: TimelineEntry[];
+  notifications: PhoneNotifications | null;
+  notificationsRefused: boolean;
+  now: number;
 }>();
 
-const emit = defineEmits<{ sendText: []; sendFiles: []; toggle: [key: string, enabled: boolean] }>();
+const emit = defineEmits<{ sendText: []; sendFiles: []; toggle: [key: string, enabled: boolean]; error: [message: string] }>();
 
 const usedPercent = computed(() => {
   const s = props.status;
@@ -123,10 +127,17 @@ const controls = [
         </button>
       </div>
 
-      <section class="card grow">
-        <h2 class="mono soft">notificações</h2>
-        <p class="soon">em breve</p>
-      </section>
+      <NotificationsCard
+        :key="device.id"
+        :device-id="device.id"
+        :online="online"
+        :list="notifications"
+        :refused="notificationsRefused"
+        :capabilities="capabilities"
+        :now="now"
+        @toggle="(key, enabled) => emit('toggle', key, enabled)"
+        @error="emit('error', $event)"
+      />
     </div>
 
     <div class="side-column">

@@ -1,11 +1,12 @@
 use tauri::{State, AppHandle, Manager};
 use syno_core::SynoCore;
-use syno_protocol::{DeviceInfo, Capability, Message, ClipboardItem, FileEntry, Notification, Conversation, MessageAttachment};
+use syno_protocol::{DeviceInfo, Capability, Message, ClipboardItem, FileEntry, Conversation, MessageAttachment};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 use std::sync::Arc;
-use crate::{AppState, StatusSnapshot};
+use std::time::Duration;
+use crate::{notifications::PhoneNotifications, AppState, StatusSnapshot};
 
 #[tauri::command]
 pub async fn pair_by_qr(state: State<'_, AppState>, qr_data: Vec<u8>) -> Result<DeviceInfo, String> {
@@ -50,12 +51,17 @@ pub async fn get_paired_devices(state: State<'_, AppState>) -> Result<Vec<Device
 
 #[tauri::command]
 pub async fn remove_device(state: State<'_, AppState>, device_id: Uuid) -> Result<(), String> {
+    state.notifications.forget(device_id);
     state.core.remove_device(device_id).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn toggle_feature(state: State<'_, AppState>, device_id: Uuid, capability: Capability, enabled: bool) -> Result<(), String> {
-    state.core.toggle_feature(device_id, capability, enabled).await.map_err(|e| e.to_string())
+    state.core.toggle_feature(device_id, capability, enabled).await.map_err(|e| e.to_string())?;
+    if capability == Capability::Notifications && !enabled {
+        state.notifications.forget(device_id);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -122,21 +128,30 @@ pub async fn cancel_transfer(state: State<'_, AppState>, id: Uuid) -> Result<(),
     Ok(())
 }
 
+const DELIVERY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Última lista recebida do telefone nesta execução, se houver.
 #[tauri::command]
-pub async fn get_notifications(state: State<'_, AppState>, device_id: Uuid) -> Result<Vec<Notification>, String> {
-    Ok(vec![])
+pub async fn get_notifications(state: State<'_, AppState>, device_id: Uuid) -> Result<Option<PhoneNotifications>, String> {
+    Ok(state.notifications.get(device_id))
 }
 
+/// Pede uma lista nova; a resposta chega no evento `notifications`.
+#[tauri::command]
+pub async fn request_notifications(state: State<'_, AppState>, device_id: Uuid) -> Result<(), String> {
+    crate::notifications::request(&state.core, device_id).await.map_err(|e| e.to_string())
+}
+
+/// A notificação só sai da lista quando o telefone confirmar que ela sumiu lá.
 #[tauri::command]
 pub async fn dismiss_notification(state: State<'_, AppState>, device_id: Uuid, id: String) -> Result<(), String> {
-    let message = Message::NotificationRemoved { id };
-    state.core.send_message(device_id, message).await.map_err(|e| e.to_string())
+    state.core.deliver(device_id, Message::NotificationRemoved { id }, DELIVERY_TIMEOUT).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn reply_notification(state: State<'_, AppState>, device_id: Uuid, id: String, action_id: String, reply: Option<String>) -> Result<(), String> {
+pub async fn act_on_notification(state: State<'_, AppState>, device_id: Uuid, id: String, action_id: String, reply: Option<String>) -> Result<(), String> {
     let message = Message::NotificationAction { id, action_id, reply };
-    state.core.send_message(device_id, message).await.map_err(|e| e.to_string())
+    state.core.deliver(device_id, message, DELIVERY_TIMEOUT).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

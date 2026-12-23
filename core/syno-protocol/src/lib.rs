@@ -57,7 +57,10 @@ pub enum Capability {
 impl Capability {
     /// Recursos que já funcionam de ponta a ponta. Só estes são anunciados.
     pub fn implemented() -> Vec<Self> {
-        vec![Self::Pairing, Self::ClipboardText, Self::Battery, Self::FileTransfer]
+        vec![
+            Self::Pairing, Self::ClipboardText, Self::Battery, Self::FileTransfer,
+            Self::Notifications, Self::NotificationReply, Self::NotificationActions,
+        ]
     }
 
     pub fn all() -> Vec<Capability> {
@@ -222,7 +225,14 @@ pub enum Message {
     FileMoveRequest { from: Vec<String>, to: String },
 
     // Notifications
+    /// Pede um `NotificationList`.
+    NotificationsRequest,
+    /// Tudo o que está no telefone agora; substitui o que o PC tinha.
+    /// `granted` é `false` quando falta a permissão do Android.
+    NotificationList { granted: bool, items: Vec<Notification> },
+    /// Nova ou atualizada.
     NotificationPosted(Notification),
+    /// Do telefone: sumiu de lá. Do PC: pedido para dispensar.
     NotificationRemoved { id: String },
     NotificationAction { id: String, action_id: String, reply: Option<String> },
 
@@ -349,43 +359,31 @@ pub struct FileEntry {
     pub permissions: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Notificação do telefone, já pronta para mostrar no PC.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Notification {
     pub id: String,
     pub package: String,
+    /// Nome do app.
+    pub app: String,
     pub title: String,
     pub text: String,
-    pub subtext: Option<String>,
-    pub large_icon: Option<Vec<u8>>,
-    pub small_icon: Option<Vec<u8>>,
+    /// PNG pequeno: a foto de quem escreveu ou o ícone do app.
+    pub icon: Option<Vec<u8>>,
     pub actions: Vec<NotificationAction>,
-    pub category: String,
     pub timestamp: DateTime<Utc>,
-    pub ongoing: bool,
-    pub color: Option<u32>,
-    pub people: Vec<String>,
-    pub shortcut_id: Option<String>,
-    pub group_key: Option<String>,
+    /// O telefone deixa dispensar.
+    pub dismissible: bool,
+    /// Acabou de chegar e merece um aviso; `false` nas silenciosas e nas que já estavam lá.
+    pub alert: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NotificationAction {
     pub id: String,
     pub title: String,
-    pub icon: Option<Vec<u8>>,
-    pub allow_generated_replies: bool,
-    pub semantic_action: Option<SemanticAction>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[repr(u8)]
-pub enum SemanticAction {
-    None = 0,
-    Reply = 1,
-    MarkAsRead = 2,
-    Delete = 3,
-    Archive = 4,
-    Call = 5,
+    /// Pede um texto, como em "Responder".
+    pub reply: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

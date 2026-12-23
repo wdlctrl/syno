@@ -13,6 +13,14 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <!-- Ver o nome e o ícone dos apps que mandam notificações -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <!-- Sem backup: os dados do app incluem a chave privada do aparelho. -->
     <application
         android:name=".SynoApplication"
@@ -58,5 +66,16 @@
             android:name=".SynoService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- Só funciona depois que o usuário dá o acesso nos ajustes do Android -->
+        <service
+            android:name=".NotificationListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

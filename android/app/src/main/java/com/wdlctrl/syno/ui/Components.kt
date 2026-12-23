@@ -18,6 +18,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -76,6 +78,22 @@ fun SynoButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     ) {
         Text(text, style = mono(12, SynoColors.bg, FontWeight.Medium))
     }
+}
+
+@Composable
+fun SynoSwitch(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onChange,
+        enabled = enabled,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = SynoColors.fg,
+            checkedTrackColor = SynoColors.accent,
+            uncheckedThumbColor = SynoColors.muted,
+            uncheckedTrackColor = SynoColors.fill,
+            uncheckedBorderColor = SynoColors.border,
+        ),
+    )
 }
 
 @Composable

@@ -568,6 +568,12 @@ pub(crate) fn required_capability(message: &Message) -> Option<Capability> {
     match message {
         Message::ClipboardText { .. } => Some(Capability::ClipboardText),
         Message::DeviceStatusRequest | Message::DeviceStatus(_) => Some(Capability::Battery),
+        Message::NotificationsRequest
+        | Message::NotificationList { .. }
+        | Message::NotificationPosted(_)
+        | Message::NotificationRemoved { .. } => Some(Capability::Notifications),
+        Message::NotificationAction { reply: Some(_), .. } => Some(Capability::NotificationReply),
+        Message::NotificationAction { reply: None, .. } => Some(Capability::NotificationActions),
         _ => None,
     }
 }

@@ -322,7 +322,16 @@ impl SynoCore {
     }
 
     pub async fn toggle_feature(&self, device_id: Uuid, capability: Capability, enabled: bool) -> Result<()> {
-        self.feature_manager.set_feature(device_id, capability, enabled).await.map_err(SynoError::from)
+        self.feature_manager.set_feature(device_id, capability, enabled).await?;
+        // Um botão só para ver e usar as notificações; depois, cada parte pode ser desligada.
+        if capability == Capability::Notifications {
+            for part in [Capability::NotificationReply, Capability::NotificationActions] {
+                if self.capability_matrix.is_mutual(device_id, part).await {
+                    self.feature_manager.set_feature(device_id, part, enabled).await?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub async fn send_message(&self, device_id: Uuid, message: Message) -> Result<()> {

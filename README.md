@@ -23,7 +23,7 @@ syno/
 
 ## Status
 
-Working between PCs and Android on the same network: pairing by code or QR, reconnection, text clipboard, files both ways, and phone status on the PC (battery, storage, memory, temperature, Wi-Fi signal). Everything else under Features is planned. Early Android drafts for those features are kept, unbuilt, in `android/_esboco/`.
+Working between PCs and Android on the same network: pairing by code or QR, reconnection, text clipboard, files both ways, phone status on the PC (battery, storage, memory, temperature, Wi-Fi signal), and phone notifications on the PC, with dismiss, actions and replies. Everything else under Features is planned. Early Android drafts for those features are kept, unbuilt, in `android/_esboco/`.
 
 ## Features
 
@@ -164,6 +164,7 @@ Both platforms share the same design language from akoue player:
 - **Transport**: QUIC with TLS 1.3, mutually authenticated by the device keys. Only paired devices can open a session. There is no second encryption layer per message.
 - **Network**: no relay, public DNS or router port mapping. Connections from outside the local network are refused.
 - **Key storage**: unencrypted in `syno.redb`, readable only by the file owner (Unix). On Android it sits in the app's private storage and is excluded from backups. Android Keystore, DPAPI, Keychain and Secret Service are not integrated yet.
+- **Notifications**: off until turned on in both devices and allowed in Android settings. Apps muted on the phone are never sent. The PC keeps notifications in memory only. Actions that Android marks as needing an unlocked phone are not offered.
 - **Capabilities**: per device and per feature. Only text clipboard and phone status are enabled when pairing; a peer cannot enable features on this device. File transfer must be turned on in both devices; after that, files from the paired device are saved without asking.
 
 ## Testing the connection

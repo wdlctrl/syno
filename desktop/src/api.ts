@@ -29,6 +29,24 @@ export interface DeviceStatus {
   received_at: string;
 }
 
+/** Espelha `PhoneNotifications` do backend. */
+export interface PhoneNotifications {
+  /** `false` quando falta a permissão no Android. */
+  granted: boolean;
+  items: PhoneNotification[];
+}
+
+export interface PhoneNotification {
+  id: string;
+  app: string;
+  title: string;
+  text: string;
+  icon: string | null;
+  actions: { id: string; title: string; reply: boolean }[];
+  timestamp: string;
+  dismissible: boolean;
+}
+
 export interface PairingOffer {
   code: string;
   qr_svg: string;

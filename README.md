@@ -29,7 +29,7 @@ Working between PCs and Android on the same network: pairing by code or QR, reco
 
 - **Pairing**: QR code or 6-digit code, mutual TLS authentication
 - **Clipboard**: Text, images, encrypted history (passwords excluded by default)
-- **Files**: Bidirectional transfer at Wi-Fi speeds, resume support (planned), file manager access
+- **Files**: Bidirectional transfer at Wi-Fi speeds, automatic resume when the connection drops, file manager access
 - **Notifications**: Mirror, reply, actions, live updates
 - **Calls**: Incoming/outgoing, history, contacts
 - **Messages**: SMS, MMS, RCS, WhatsApp, Telegram, Signal unified inbox
@@ -127,6 +127,7 @@ Gradle cross-compiles the core and generates the UniFFI bindings on every build.
 #### Core Files (`core/syno-core/src/files.rs`)
 - One QUIC stream per file, so messages keep flowing during a transfer
 - Written to a `.part` file first; existing files are never overwritten and names from the network are sanitised
+- If the connection drops, both sides wait up to 5 minutes and continue where they stopped. Closing the app on the sending side ends the transfer
 - Received files go to `Downloads/syno`. On Android 8 and 9 they stay in the app's own external folder
 
 #### Core Pairing (`core/syno-core/src/pairing.rs`)

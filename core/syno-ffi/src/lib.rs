@@ -91,6 +91,8 @@ pub struct Transfer {
 #[derive(uniffi::Enum)]
 pub enum Outcome {
     Active,
+    /// A conexão caiu; continua sozinha se ela voltar a tempo.
+    Waiting,
     /// `path` só vem em arquivos recebidos.
     Done { path: Option<String> },
     Cancelled,
@@ -143,6 +145,7 @@ impl SynoNode {
             os_version,
             data_dir,
             downloads_dir: incoming_dir,
+            resume_window: syno_core::DEFAULT_RESUME_WINDOW,
             allowed_capabilities: Capability::implemented(),
             enable_mdns: true,
             auto_connect: true,
@@ -338,6 +341,7 @@ fn translate(event: CoreEvent) -> Option<Event> {
                 incoming: t.incoming,
                 outcome: match t.state {
                     TransferState::Active => Outcome::Active,
+                    TransferState::Waiting => Outcome::Waiting,
                     TransferState::Done { path } => Outcome::Done { path: path.map(|p| p.to_string_lossy().into_owned()) },
                     TransferState::Failed(FileError::Cancelled) => Outcome::Cancelled,
                     TransferState::Failed(e) => Outcome::Failed { reason: e.to_string() },

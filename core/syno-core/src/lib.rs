@@ -68,6 +68,8 @@ pub enum SynoError {
     PermissionDenied(String),
 }
 
+pub const DEFAULT_RESUME_WINDOW: Duration = Duration::from_secs(5 * 60);
+
 pub type Result<T> = std::result::Result<T, SynoError>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,6 +80,8 @@ pub struct SynoConfig {
     pub data_dir: String,
     /// Onde ficam os arquivos recebidos.
     pub downloads_dir: String,
+    /// Quanto um envio interrompido espera a conexão voltar.
+    pub resume_window: Duration,
     pub allowed_capabilities: Vec<Capability>,
     pub enable_mdns: bool,
     /// Tenta manter uma sessão com cada dispositivo pareado.
@@ -92,6 +96,7 @@ impl Default for SynoConfig {
             os_version: get_os_version(),
             data_dir: default_data_dir(),
             downloads_dir: default_downloads_dir(),
+            resume_window: DEFAULT_RESUME_WINDOW,
             allowed_capabilities: Capability::implemented(),
             enable_mdns: true,
             auto_connect: true,
@@ -208,7 +213,7 @@ impl SynoCore {
             feature_manager.sync_features(device.id).await?;
         }
 
-        let files = Arc::new(files::FileTransfers::new(config.downloads_dir.clone().into(), events.clone()));
+        let files = Arc::new(files::FileTransfers::new(config.downloads_dir.clone().into(), config.resume_window, events.clone()));
         let transport = Arc::new(TransportManager::new(
             config.clone(),
             identity.clone(),
@@ -311,6 +316,7 @@ impl SynoCore {
     pub async fn remove_device(&self, device_id: Uuid) -> Result<()> {
         self.trust_store.remove_device(device_id).await.map_err(SynoError::from)?;
         self.feature_manager.clear_device(device_id).await?;
+        self.files.cancel_device(device_id);
         self.session_manager.close_session(device_id, CLOSE_NOT_PAIRED, "not paired").await;
         Ok(())
     }
@@ -353,15 +359,21 @@ impl SynoCore {
         Ok(())
     }
 
-    /// Conecta se preciso e só retorna quando o outro lado gravou o arquivo.
+    /// Conecta se preciso e só retorna quando o outro lado gravou o arquivo,
+    /// retomando de onde parou se a conexão cair no meio.
     /// O andamento sai em `CoreEvent::Transfer`.
     pub async fn send_file(&self, device_id: Uuid, name: &str, file: std::fs::File) -> Result<()> {
+        let connection = self.connection_for_files(device_id).await?;
+        self.files.send(connection, || self.connection_for_files(device_id), device_id, name, file).await
+    }
+
+    async fn connection_for_files(&self, device_id: Uuid) -> Result<iroh::endpoint::Connection> {
         if !self.transport.is_active(device_id, Capability::FileTransfer).await {
             return Err(SynoError::PermissionDenied("o envio de arquivos está desligado neste dispositivo".into()));
         }
         self.connect_device(device_id).await?;
         let session = self.session_manager.get_session(device_id).await.ok_or(SynoError::NotConnected)?;
-        self.files.send(session.connection(), device_id, name, file).await
+        Ok(session.connection().clone())
     }
 
     pub fn cancel_transfer(&self, id: Uuid) {

@@ -47,6 +47,7 @@ pub fn emit_clipboard_received(app: &AppHandle, device_id: Uuid, item: &Clipboar
 pub fn emit_file_transfer(app: &AppHandle, transfer: &Transfer) {
     let (state, folder, error) = match &transfer.state {
         TransferState::Active => ("active", None, None),
+        TransferState::Waiting => ("waiting", None, None),
         TransferState::Done { path } => ("done", path.as_ref().and_then(|p| p.parent()), None),
         TransferState::Failed(e) => ("failed", None, Some(e.to_string())),
     };

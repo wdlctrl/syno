@@ -38,7 +38,7 @@ data class SynoState(
     val selectedId: String? = null,
     val features: List<Feature> = emptyList(),
     val pairing: Pairing? = null,
-    /** Só as que estão em andamento. */
+    /** Só as que estão em andamento ou esperando a conexão voltar. */
     val transfers: List<Transfer> = emptyList(),
 ) {
     val selected: Device? get() = devices.find { it.id == selectedId }
@@ -235,7 +235,7 @@ class SynoRepository(private val app: Context) : EventListener {
     fun cancelTransfer(id: String) = launch { node().cancelTransfer(id) }
 
     private fun transferChanged(transfer: Transfer) {
-        val active = transfer.outcome is Outcome.Active
+        val active = transfer.outcome is Outcome.Active || transfer.outcome is Outcome.Waiting
         _state.update { s ->
             val known = s.transfers.any { it.id == transfer.id }
             s.copy(

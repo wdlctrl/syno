@@ -2,32 +2,51 @@
 //!
 //! Quem envia abre a stream e manda `Offer`; o outro lado responde `Accepted`,
 //! recebe exatamente `size` bytes e responde `Done`. O TLS já garante a integridade.
+//!
+//! Se a conexão cair, os dois lados esperam. Quem envia reconecta e repete a oferta
+//! com o mesmo `id`; quem recebe responde `Resume` com o ponto onde parou.
 
 use crate::wire::{read_frame, write_frame};
 use crate::{CoreEvent, Result, SynoError};
 use iroh::endpoint::{Connection, ReadError, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::fs::File;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{broadcast, Notify};
-use tokio::time::{timeout, Instant};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::sync::{broadcast, mpsc, Notify};
+use tokio::time::{timeout, timeout_at, Instant};
 use uuid::Uuid;
 
 const MAX_FRAME: usize = 16 * 1024;
 const BUFFER: usize = 256 * 1024;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(20);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
+const PART_PREFIX: &str = ".syno-";
+const PART_SUFFIX: &str = ".part";
 const MAX_NAME_BYTES: usize = 200;
 const CODE_CANCELLED: u32 = 1;
 const CODE_FAILED: u32 = 2;
+/// Quem envia desistiu desta stream, mas vai tentar de novo.
+const CODE_INTERRUPTED: u32 = 3;
+/// Prazo para o começo do envio: a conexão pode ser de um app que acabou de fechar,
+/// e isso só aparece ao usá-la.
+const FIRST_CONTACT_WINDOW: Duration = Duration::from_secs(20);
+const RETRY_INTERVAL: Duration = Duration::from_secs(1);
+/// Quantos recebimentos terminados lembrar, para responder a quem não soube do fim.
+const MAX_ENDED: usize = 64;
+/// Sobras de quando o programa fechou no meio; as mais novas podem estar em uso.
+const STALE_PART: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Offer {
+    /// O mesmo em todas as tentativas de um envio.
+    #[serde(default = "Uuid::new_v4")]
+    id: Uuid,
     name: String,
     size: u64,
 }
@@ -35,6 +54,8 @@ struct Offer {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 enum Reply {
     Accepted,
+    /// Já tem os primeiros `offset` bytes.
+    Resume { offset: u64 },
     Done,
     Failed(FileError),
 }
@@ -59,6 +80,8 @@ pub enum FileError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransferState {
     Active,
+    /// A conexão caiu; continua sozinha se ela voltar a tempo.
+    Waiting,
     /// Ao receber, traz onde o arquivo ficou.
     Done { path: Option<PathBuf> },
     Failed(FileError),
@@ -75,88 +98,261 @@ pub struct Transfer {
     pub state: TransferState,
 }
 
+type Streams = (SendStream, RecvStream);
+/// Dispositivo que envia e o `Offer::id` dele.
+type IncomingKey = (Uuid, Uuid);
+
+struct Active {
+    device_id: Uuid,
+    cancel: Arc<Notify>,
+}
+
+#[derive(Default)]
+struct Incoming {
+    /// Entrega a stream nova a quem já cuida do arquivo; `None` manda desistir.
+    running: HashMap<IncomingKey, mpsc::UnboundedSender<Option<Streams>>>,
+    ended: VecDeque<(IncomingKey, Reply)>,
+}
+
 pub struct FileTransfers {
     dir: PathBuf,
+    /// Quanto esperar a conexão voltar.
+    resume_window: Duration,
     events: broadcast::Sender<CoreEvent>,
-    active: Mutex<HashMap<Uuid, Arc<Notify>>>,
+    active: Mutex<HashMap<Uuid, Active>>,
+    incoming: Mutex<Incoming>,
 }
 
 impl FileTransfers {
-    pub(crate) fn new(dir: PathBuf, events: broadcast::Sender<CoreEvent>) -> Self {
-        Self { dir, events, active: Mutex::default() }
+    pub(crate) fn new(dir: PathBuf, resume_window: Duration, events: broadcast::Sender<CoreEvent>) -> Self {
+        remove_stale_parts(&dir);
+        Self { dir, resume_window, events, active: Mutex::default(), incoming: Mutex::default() }
     }
 
     pub fn cancel(&self, id: Uuid) {
-        if let Some(cancel) = self.active.lock().unwrap().get(&id) {
-            cancel.notify_one();
+        if let Some(active) = self.active.lock().unwrap().get(&id) {
+            active.cancel.notify_one();
         }
     }
 
-    pub(crate) async fn send(&self, connection: &Connection, device_id: Uuid, name: &str, file: std::fs::File) -> Result<()> {
+    pub(crate) fn cancel_device(&self, device_id: Uuid) {
+        for active in self.active.lock().unwrap().values().filter(|a| a.device_id == device_id) {
+            active.cancel.notify_one();
+        }
+    }
+
+    /// Uma queda não encerra o envio: `reconnect` é chamado até dar certo ou acabar o prazo.
+    pub(crate) async fn send<F>(&self, connection: Connection, reconnect: impl Fn() -> F, device_id: Uuid, name: &str, file: std::fs::File) -> Result<()>
+    where
+        F: Future<Output = Result<Connection>>,
+    {
         let metadata = file.metadata()?;
         if !metadata.is_file() {
             return Err(FileError::NotAFile.into());
         }
+        let mut source = Source { file: File::from_std(file), modified: metadata.modified().ok(), accepted: false };
         let mut job = Job::start(self, device_id, safe_name(name), metadata.len(), false);
-        let cancel = job.cancel.clone();
-        let result = async {
-            let (mut send, mut recv) = connection.open_bi().await.map_err(|_| FileError::Disconnected)?;
-            let result = tokio::select! {
-                r = send_file(&mut send, &mut recv, File::from_std(file), &mut job) => r,
-                _ = cancel.notified() => Err(FileError::Cancelled),
-            };
-            if let Err(e) = &result {
-                let _ = send.reset(if *e == FileError::Cancelled { CODE_CANCELLED } else { CODE_FAILED }.into());
-            }
-            result
-        }.await;
+        let result = self.send_until_done(connection, reconnect, &mut source, &mut job).await;
         job.finish(result.clone().map(|()| None));
         result.map_err(Into::into)
+    }
+
+    async fn send_until_done<F>(&self, first: Connection, reconnect: impl Fn() -> F, source: &mut Source, job: &mut Job<'_>) -> std::result::Result<(), FileError>
+    where
+        F: Future<Output = Result<Connection>>,
+    {
+        let mut connection = Some(first);
+        let mut deadline = Instant::now();
+        let mut waiting = false;
+        loop {
+            if let Some(connection) = connection.take() {
+                let before = (source.accepted, job.moved);
+                let result = attempt(&connection, source, job).await;
+                if result != Err(FileError::Disconnected) {
+                    return result;
+                }
+                // O prazo só recomeça se houve avanço.
+                if !waiting || (source.accepted, job.moved) != before {
+                    let window = if source.accepted { self.resume_window } else { self.resume_window.min(FIRST_CONTACT_WINDOW) };
+                    deadline = Instant::now() + window;
+                }
+                waiting = true;
+                job.wait();
+            }
+            let retry = async {
+                tokio::time::sleep(RETRY_INTERVAL).await;
+                reconnect().await
+            };
+            let retried = tokio::select! {
+                r = timeout_at(deadline, retry) => r,
+                _ = job.cancel.notified() => return Err(FileError::Cancelled),
+            };
+            connection = match retried {
+                Err(_) => return Err(FileError::Disconnected),
+                Ok(Ok(connection)) => Some(connection),
+                // Desligado ou despareado enquanto esperava.
+                Ok(Err(SynoError::NotPaired | SynoError::PermissionDenied(_))) => return Err(FileError::Cancelled),
+                Ok(Err(e)) => {
+                    tracing::debug!("envio ainda sem conexão: {e}");
+                    None
+                }
+            };
+        }
     }
 
     /// Atende uma stream aberta pelo outro lado.
     pub(crate) async fn receive(&self, mut send: SendStream, mut recv: RecvStream, device_id: Uuid, allowed: bool) -> Result<()> {
         let offer: Offer = timeout(REPLY_TIMEOUT, read_frame(&mut recv, MAX_FRAME)).await
             .map_err(|_| FileError::Disconnected)??;
-        if !allowed {
-            return refuse(&mut send, &mut recv, FileError::Disabled).await;
-        }
-        let mut job = Job::start(self, device_id, safe_name(&offer.name), offer.size, true);
-        let cancel = job.cancel.clone();
-        let result = tokio::select! {
-            r = receive_file(&mut send, &mut recv, &self.dir, &mut job) => r,
-            _ = cancel.notified() => Err(FileError::Cancelled),
-        };
-        job.finish(result.clone().map(Some));
-        match result {
-            Ok(_) => {
-                write_frame(&mut send, &Reply::Done, MAX_FRAME).await?;
-                let _ = send.finish();
-                Ok(())
+        let key = (device_id, offer.id);
+        let mut resumes = {
+            let mut incoming = self.incoming.lock().unwrap();
+            if let Some(running) = incoming.running.get(&key) {
+                let _ = running.send(allowed.then_some((send, recv)));
+                return Ok(());
             }
-            Err(e) => refuse(&mut send, &mut recv, e).await,
+            let ended = incoming.ended.iter().find(|(k, _)| *k == key).map(|(_, reply)| reply.clone());
+            match ended {
+                Some(reply) => Err(reply),
+                None if !allowed => Err(Reply::Failed(FileError::Disabled)),
+                None => {
+                    let (running, resumes) = mpsc::unbounded_channel();
+                    incoming.running.insert(key, running);
+                    Ok(resumes)
+                }
+            }
+        };
+        let resumes = match &mut resumes {
+            Ok(resumes) => resumes,
+            Err(reply) => return conclude(&mut send, &mut recv, reply).await,
+        };
+
+        let mut job = Job::start(self, device_id, safe_name(&offer.name), offer.size, true);
+        let mut streams = (send, recv);
+        let result = self.receive_until_done(&mut streams, resumes, &mut job).await;
+        let reply = match &result {
+            Ok(_) => Reply::Done,
+            Err(e) => Reply::Failed(e.clone()),
+        };
+        {
+            let mut incoming = self.incoming.lock().unwrap();
+            incoming.running.remove(&key);
+            // Se só faltou conexão, quem envia ainda pode recomeçar do zero.
+            if result != Err(FileError::Disconnected) {
+                incoming.ended.push_back((key, reply.clone()));
+                if incoming.ended.len() > MAX_ENDED {
+                    incoming.ended.pop_front();
+                }
+            }
+        }
+        job.finish(result.map(Some));
+        while let Ok(Some(newer)) = resumes.try_recv() {
+            streams = newer;
+        }
+        conclude(&mut streams.0, &mut streams.1, &reply).await
+    }
+
+    async fn receive_until_done(&self, streams: &mut Streams, resumes: &mut mpsc::UnboundedReceiver<Option<Streams>>, job: &mut Job<'_>) -> std::result::Result<PathBuf, FileError> {
+        let cancel = job.cancel.clone();
+        let mut partial = Partial::create(&self.dir, job.transfer.id).await.map_err(storage)?;
+        loop {
+            let result = tokio::select! {
+                r = receive_file(streams, &mut partial.file, job) => r,
+                // Quem envia notou a queda antes de nós.
+                next = resumes.recv() => match next.flatten() {
+                    Some(newer) => {
+                        *streams = newer;
+                        continue;
+                    }
+                    None => Err(FileError::Cancelled),
+                },
+                _ = cancel.notified() => Err(FileError::Cancelled),
+            };
+            match result {
+                Ok(()) => return partial.complete(&self.dir, &job.transfer.name).await.map_err(storage),
+                Err(FileError::Disconnected) => {}
+                Err(e) => return Err(e),
+            }
+            job.wait();
+            tokio::select! {
+                next = timeout(self.resume_window, resumes.recv()) => match next {
+                    Ok(Some(Some(newer))) => *streams = newer,
+                    Ok(_) => return Err(FileError::Cancelled),
+                    Err(_) => return Err(FileError::Disconnected),
+                },
+                _ = cancel.notified() => return Err(FileError::Cancelled),
+            }
         }
     }
 }
 
-async fn refuse(send: &mut SendStream, recv: &mut RecvStream, error: FileError) -> Result<()> {
+fn storage(e: io::Error) -> FileError {
+    tracing::warn!("não foi possível gravar o arquivo recebido: {e}");
+    FileError::Storage
+}
+
+/// Diz a quem envia como terminou.
+async fn conclude(send: &mut SendStream, recv: &mut RecvStream, reply: &Reply) -> Result<()> {
     // A resposta vai antes do `stop`, para quem envia saber o motivo.
-    write_frame(send, &Reply::Failed(error), MAX_FRAME).await?;
+    write_frame(send, reply, MAX_FRAME).await?;
     let _ = send.finish();
-    let _ = recv.stop(CODE_FAILED.into());
+    if matches!(reply, Reply::Failed(_)) {
+        let _ = recv.stop(CODE_FAILED.into());
+    }
     Ok(())
 }
 
-async fn send_file(send: &mut SendStream, recv: &mut RecvStream, mut file: File, job: &mut Job<'_>) -> std::result::Result<(), FileError> {
-    let offer = Offer { name: job.transfer.name.clone(), size: job.transfer.size };
-    write_frame(send, &offer, MAX_FRAME).await.map_err(|_| FileError::Disconnected)?;
-    match reply(recv).await? {
-        Reply::Accepted => {}
-        Reply::Failed(e) => return Err(e),
-        Reply::Done => return Err(FileError::Disconnected),
+/// O arquivo de quem envia, mantido aberto entre as tentativas.
+struct Source {
+    file: File,
+    modified: Option<SystemTime>,
+    /// O outro lado já aceitou alguma vez.
+    accepted: bool,
+}
+
+async fn attempt(connection: &Connection, source: &mut Source, job: &mut Job<'_>) -> std::result::Result<(), FileError> {
+    let (mut send, mut recv) = connection.open_bi().await.map_err(|_| FileError::Disconnected)?;
+    let cancel = job.cancel.clone();
+    let result = tokio::select! {
+        r = send_file(&mut send, &mut recv, source, job) => r,
+        _ = cancel.notified() => Err(FileError::Cancelled),
+    };
+    if let Err(e) = &result {
+        let code = match e {
+            FileError::Cancelled => CODE_CANCELLED,
+            FileError::Disconnected => CODE_INTERRUPTED,
+            _ => CODE_FAILED,
+        };
+        let _ = send.reset(code.into());
     }
+    result
+}
+
+async fn send_file(send: &mut SendStream, recv: &mut RecvStream, source: &mut Source, job: &mut Job<'_>) -> std::result::Result<(), FileError> {
+    let offer = Offer { id: job.transfer.id, name: job.transfer.name.clone(), size: job.transfer.size };
+    write_frame(send, &offer, MAX_FRAME).await.map_err(|_| FileError::Disconnected)?;
+    let offset = match reply(recv).await? {
+        Reply::Accepted => 0,
+        Reply::Resume { offset } if offset <= offer.size => offset,
+        Reply::Resume { .. } => return Err(FileError::Storage),
+        // Já tinha terminado; só a resposta se perdeu na queda.
+        Reply::Done => return Ok(()),
+        Reply::Failed(e) => return Err(e),
+    };
+    let file = &mut source.file;
+    if source.accepted {
+        // Continuar um arquivo alterado juntaria pedaços de versões diferentes.
+        let now = file.metadata().await.map_err(|_| FileError::Changed)?;
+        if now.len() != offer.size || now.modified().ok() != source.modified {
+            return Err(FileError::Changed);
+        }
+        file.seek(io::SeekFrom::Start(offset)).await.map_err(|_| FileError::Changed)?;
+    }
+    source.accepted = true;
+    job.continue_from(offset);
+
     let mut buffer = vec![0; BUFFER];
-    let mut left = offer.size;
+    let mut left = offer.size - offset;
     while left > 0 {
         let want = buffer.len().min(usize::try_from(left).unwrap_or(usize::MAX));
         let n = file.read(&mut buffer[..want]).await.map_err(|_| FileError::Changed)?;
@@ -177,7 +373,7 @@ async fn send_file(send: &mut SendStream, recv: &mut RecvStream, mut file: File,
     match reply(recv).await? {
         Reply::Done => Ok(()),
         Reply::Failed(e) => Err(e),
-        Reply::Accepted => Err(FileError::Disconnected),
+        _ => Err(FileError::Disconnected),
     }
 }
 
@@ -188,46 +384,75 @@ async fn reply(recv: &mut RecvStream) -> std::result::Result<Reply, FileError> {
     }
 }
 
-async fn receive_file(send: &mut SendStream, recv: &mut RecvStream, dir: &Path, job: &mut Job<'_>) -> std::result::Result<PathBuf, FileError> {
-    let storage = |e: io::Error| {
-        tracing::warn!("não foi possível gravar o arquivo recebido: {e}");
-        FileError::Storage
-    };
-    tokio::fs::create_dir_all(dir).await.map_err(storage)?;
-    let part = PartFile(dir.join(format!(".syno-{}.part", job.transfer.id)));
-    let mut file = File::create_new(&part.0).await.map_err(storage)?;
-    write_frame(send, &Reply::Accepted, MAX_FRAME).await.map_err(|_| FileError::Disconnected)?;
+/// Recebe o que falta. Pode ser interrompida e chamada de novo com outra stream.
+async fn receive_file((send, recv): &mut Streams, file: &mut File, job: &mut Job<'_>) -> std::result::Result<(), FileError> {
+    // Uma gravação interrompida pode ter ido além do que foi contado.
+    let offset = job.transfer.transferred;
+    file.flush().await.map_err(storage)?;
+    file.set_len(offset).await.map_err(storage)?;
+    file.seek(io::SeekFrom::Start(offset)).await.map_err(storage)?;
+    let accept = if offset == 0 { Reply::Accepted } else { Reply::Resume { offset } };
+    write_frame(send, &accept, MAX_FRAME).await.map_err(|_| FileError::Disconnected)?;
+    job.continue_from(offset);
 
     let mut buffer = vec![0; BUFFER];
-    let mut left = job.transfer.size;
+    let mut left = job.transfer.size - offset;
     while left > 0 {
         let want = buffer.len().min(usize::try_from(left).unwrap_or(usize::MAX));
         let n = match recv.read(&mut buffer[..want]).await {
             Ok(Some(n)) => n,
             Err(ReadError::Reset(code)) if code == CODE_CANCELLED.into() => return Err(FileError::Cancelled),
-            Err(ReadError::Reset(_)) => return Err(FileError::Changed),
+            Err(ReadError::Reset(code)) if code == CODE_FAILED.into() => return Err(FileError::Changed),
             Ok(None) | Err(_) => return Err(FileError::Disconnected),
         };
         file.write_all(&buffer[..n]).await.map_err(storage)?;
         left -= n as u64;
         job.advance(n);
     }
-    file.flush().await.map_err(storage)?;
-    drop(file);
-    let path = reserve(dir, &job.transfer.name).map_err(storage)?;
-    if let Err(e) = tokio::fs::rename(&part.0, &path).await {
-        let _ = std::fs::remove_file(&path);
-        return Err(storage(e));
-    }
-    Ok(path)
+    file.flush().await.map_err(storage)
 }
 
-/// Apaga o arquivo parcial se o recebimento não terminar.
-struct PartFile(PathBuf);
+/// Arquivo ainda incompleto; some se o recebimento não terminar.
+struct Partial {
+    file: File,
+    path: PartPath,
+}
 
-impl Drop for PartFile {
+struct PartPath(PathBuf);
+
+impl Drop for PartPath {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+impl Partial {
+    async fn create(dir: &Path, id: Uuid) -> io::Result<Self> {
+        tokio::fs::create_dir_all(dir).await?;
+        let path = dir.join(format!("{PART_PREFIX}{id}{PART_SUFFIX}"));
+        let file = File::create_new(&path).await?;
+        Ok(Self { file, path: PartPath(path) })
+    }
+
+    async fn complete(self, dir: &Path, name: &str) -> io::Result<PathBuf> {
+        drop(self.file);
+        let path = reserve(dir, name)?;
+        if let Err(e) = tokio::fs::rename(&self.path.0, &path).await {
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+        Ok(path)
+    }
+}
+
+fn remove_stale_parts(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let is_part = name.to_str().is_some_and(|n| n.starts_with(PART_PREFIX) && n.ends_with(PART_SUFFIX));
+        let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok());
+        if is_part && age.is_some_and(|age| age > STALE_PART) {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -281,22 +506,38 @@ struct Job<'a> {
     transfer: Transfer,
     cancel: Arc<Notify>,
     reported: Instant,
+    /// Bytes que passaram por aqui, somando todas as tentativas.
+    moved: u64,
 }
 
 impl<'a> Job<'a> {
     fn start(owner: &'a FileTransfers, device_id: Uuid, name: String, size: u64, incoming: bool) -> Self {
         let transfer = Transfer { id: Uuid::new_v4(), device_id, name, size, transferred: 0, incoming, state: TransferState::Active };
         let cancel = Arc::new(Notify::new());
-        owner.active.lock().unwrap().insert(transfer.id, cancel.clone());
-        let job = Self { owner, transfer, cancel, reported: Instant::now() };
+        owner.active.lock().unwrap().insert(transfer.id, Active { device_id, cancel: cancel.clone() });
+        let job = Self { owner, transfer, cancel, reported: Instant::now(), moved: 0 };
         job.report();
         job
     }
 
     fn advance(&mut self, bytes: usize) {
         self.transfer.transferred += bytes as u64;
+        self.moved += bytes as u64;
         if self.reported.elapsed() >= PROGRESS_INTERVAL {
             self.reported = Instant::now();
+            self.report();
+        }
+    }
+
+    fn wait(&mut self) {
+        self.transfer.state = TransferState::Waiting;
+        self.report();
+    }
+
+    fn continue_from(&mut self, offset: u64) {
+        self.transfer.transferred = offset;
+        if self.transfer.state != TransferState::Active {
+            self.transfer.state = TransferState::Active;
             self.report();
         }
     }
@@ -348,6 +589,86 @@ mod tests {
         }
         let long = safe_name(&format!("{}.jpeg", "ç".repeat(300)));
         assert!(long.len() <= MAX_NAME_BYTES && long.ends_with("ç.jpeg"), "{long}");
+    }
+
+    #[test]
+    fn only_old_leftovers_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = SystemTime::now() - STALE_PART * 2;
+        for (name, modified) in [(".syno-a.part", old), (".syno-b.part", SystemTime::now()), ("foto.part", old)] {
+            std::fs::File::create(dir.path().join(name)).unwrap().set_modified(modified).unwrap();
+        }
+        remove_stale_parts(dir.path());
+        let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, [".syno-b.part", "foto.part"]);
+    }
+
+    async fn offer(connection: &Connection, id: Uuid, content: &[u8]) -> (SendStream, RecvStream, Reply) {
+        let (mut send, mut recv) = connection.open_bi().await.unwrap();
+        write_frame(&mut send, &Offer { id, name: "a.txt".into(), size: content.len() as u64 }, MAX_FRAME).await.unwrap();
+        let reply = reply(&mut recv).await.unwrap();
+        (send, recv, reply)
+    }
+
+    /// Uma conexão de verdade e quem recebe os arquivos do outro lado dela.
+    async fn receiver(dir: &Path) -> (Connection, [iroh::Endpoint; 2]) {
+        use iroh::{endpoint::presets, Endpoint, EndpointAddr, RelayMode};
+        let bind = || Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).alpns(vec![b"t".to_vec()]).bind();
+        let (us, them) = (bind().await.unwrap(), bind().await.unwrap());
+        let port = us.bound_sockets().iter().find(|a| a.is_ipv4()).unwrap().port();
+        let addr = EndpointAddr::new(us.id()).with_ip_addr(([127, 0, 0, 1], port).into());
+        let accepting = us.clone();
+        let accepted = tokio::spawn(async move { accepting.accept().await.unwrap().await.unwrap() });
+        let sender = them.connect(addr, b"t").await.unwrap();
+        let receiver = accepted.await.unwrap();
+
+        let files = Arc::new(FileTransfers::new(dir.into(), Duration::from_secs(20), broadcast::channel(64).0));
+        let device = Uuid::new_v4();
+        tokio::spawn(async move {
+            while let Ok((send, recv)) = receiver.accept_bi().await {
+                let files = files.clone();
+                tokio::spawn(async move { files.receive(send, recv, device, true).await });
+            }
+        });
+        (sender, [us, them])
+    }
+
+    #[tokio::test]
+    async fn dead_first_connection_is_replaced() {
+        let (dir, unused) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (dead, _dead_ends) = receiver(unused.path()).await;
+        dead.close(0u32.into(), b"");
+        let (alive, _ends) = receiver(dir.path()).await;
+        let source = dir.path().join("origem");
+        std::fs::write(&source, "oi").unwrap();
+        let files = FileTransfers::new(unused.path().into(), Duration::from_secs(20), broadcast::channel(64).0);
+        let reconnect = || async { Ok(alive.clone()) };
+        files.send(dead, reconnect, Uuid::new_v4(), "a.txt", std::fs::File::open(source).unwrap()).await.unwrap();
+        assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"oi");
+    }
+
+    /// Se o `Done` se perde na queda, repetir a oferta não pode duplicar o arquivo.
+    #[tokio::test]
+    async fn repeated_offers_continue_or_learn_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sender, _ends) = receiver(dir.path()).await;
+        let (id, content) = (Uuid::new_v4(), b"0123456789");
+        let (mut first, _first_recv, answer) = offer(&sender, id, content).await;
+        assert!(matches!(answer, Reply::Accepted), "{answer:?}");
+        first.write_all(&content[..4]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // A primeira stream continua aberta: a nova oferta toma o lugar dela.
+        let (mut second, mut second_recv, answer) = offer(&sender, id, content).await;
+        assert!(matches!(answer, Reply::Resume { offset: 4 }), "{answer:?}");
+        second.write_all(&content[4..]).await.unwrap();
+        assert!(matches!(reply(&mut second_recv).await, Ok(Reply::Done)));
+
+        let (_, _, answer) = offer(&sender, id, content).await;
+        assert!(matches!(answer, Reply::Done), "{answer:?}");
+        let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["a.txt"]);
+        assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), content);
     }
 
     #[test]

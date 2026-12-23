@@ -43,7 +43,8 @@ export interface Transfer {
   size: number;
   transferred: number;
   incoming: boolean;
-  state: 'active' | 'done' | 'failed';
+  /** `waiting`: a conexão caiu e o envio continua sozinho se ela voltar. */
+  state: 'active' | 'waiting' | 'done' | 'failed';
   /** Onde ficou, ao receber. */
   folder: string | null;
   error: string | null;

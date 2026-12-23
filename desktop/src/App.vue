@@ -148,7 +148,7 @@ const cancelTransfer = (id: string) => invoke('cancel_transfer', { id });
 
 function transferChanged(t: Transfer) {
   const index = transfers.value.findIndex((x) => x.id === t.id);
-  if (t.state === 'active') {
+  if (t.state === 'active' || t.state === 'waiting') {
     if (index < 0) transfers.value.push(t);
     else transfers.value[index] = t;
     return;
@@ -330,7 +330,7 @@ onUnmounted(() => {
       <li v-for="t in transfers" :key="t.id">
         <div class="progress" role="progressbar" :aria-label="t.name" :aria-valuenow="percent(t)"><div :style="{ width: `${percent(t)}%` }"></div></div>
         <span class="name">{{ t.incoming ? 'recebendo' : 'enviando' }} {{ t.name }}</span>
-        <span>{{ percent(t) }}%</span>
+        <span>{{ t.state === 'waiting' ? 'aguardando conexão · ' : '' }}{{ percent(t) }}%</span>
         <button class="link" :aria-label="`Cancelar ${t.name}`" @click="cancelTransfer(t.id)">cancelar</button>
       </li>
     </ul>

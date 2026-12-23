@@ -66,6 +66,7 @@ import com.wdlctrl.syno.R
 import com.wdlctrl.syno.SynoState
 import com.wdlctrl.syno.ffi.Device
 import com.wdlctrl.syno.ffi.Feature
+import com.wdlctrl.syno.ffi.Outcome
 import com.wdlctrl.syno.ffi.Transfer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -296,7 +297,7 @@ private fun TransferRow(transfer: Transfer, onCancel: () -> Unit) {
                 "${if (transfer.incoming) "recebendo" else "enviando"} ${transfer.name}",
                 style = mono(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
-            Text("${(done * 100).toInt()}%", style = mono(color = SynoColors.text))
+            Text("${if (transfer.outcome is Outcome.Waiting) "aguardando conexão · " else ""}${(done * 100).toInt()}%", style = mono(color = SynoColors.text))
             Text("cancelar", style = mono(color = SynoColors.accent), modifier = Modifier.clickable(onClick = onCancel).padding(horizontal = 12.dp, vertical = 16.dp))
         }
     }

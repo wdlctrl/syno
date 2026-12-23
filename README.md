@@ -23,7 +23,7 @@ syno/
 
 ## Status
 
-Working between PCs and Android on the same network: pairing by code or QR, reconnection, and text clipboard. Everything else under Features is planned. Early Android drafts for those features are kept, unbuilt, in `android/_esboco/`.
+Working between PCs and Android on the same network: pairing by code or QR, reconnection, text clipboard, and phone status on the PC (battery, storage, memory, temperature, Wi-Fi signal). Everything else under Features is planned. Early Android drafts for those features are kept, unbuilt, in `android/_esboco/`.
 
 ## Features
 
@@ -55,7 +55,7 @@ Working between PCs and Android on the same network: pairing by code or QR, reco
 ### Desktop (Tauri 2)
 - **Frontend**: Vue 3 + TypeScript + Vite
 - **UI**: Custom CSS matching akoue player design (JetBrains Mono + Inter, OLED black, emerald accents)
-- **Patterns**: Panorama navigation (Zune Metro style), swipe gestures, bottom drawers, mini-player bar
+- **Patterns**: Panorama navigation (Zune Metro style), home dashboard, bottom drawers, `>` filter
 
 ### Android (Kotlin + Compose)
 - **UI**: Jetpack Compose Material 3 with custom Syno theme
@@ -158,7 +158,7 @@ Both platforms share the same design language from akoue player:
 - **Transport**: QUIC with TLS 1.3, mutually authenticated by the device keys. Only paired devices can open a session. There is no second encryption layer per message.
 - **Network**: no relay, public DNS or router port mapping. Connections from outside the local network are refused.
 - **Key storage**: unencrypted in `syno.redb`, readable only by the file owner (Unix). On Android it sits in the app's private storage and is excluded from backups. Android Keystore, DPAPI, Keychain and Secret Service are not integrated yet.
-- **Capabilities**: per device and per feature. Only text clipboard is enabled when pairing; a peer cannot enable features on this device.
+- **Capabilities**: per device and per feature. Only text clipboard and phone status are enabled when pairing; a peer cannot enable features on this device.
 
 ## Testing the connection
 

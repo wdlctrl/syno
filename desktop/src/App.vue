@@ -1,641 +1,331 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
-import { open } from '@tauri-apps/plugin-dialog';
+import HomeView from './components/HomeView.vue';
+import PairingDrawer from './components/PairingDrawer.vue';
+import {
+  ago, capabilityGroups, capabilityLabel, clock, plain,
+  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type TimelineEntry,
+} from './api';
 
-interface DeviceInfo {
-  id: string;
-  name: string;
-  platform: string;
-  os_version: string;
-  app_version: string;
-  capabilities: string[];
-  public_key: number[];
-  added_at: string;
-  last_seen: string;
-  is_trusted: boolean;
-}
+const tabs = ['início', 'mensagens', 'recursos', 'arquivos', 'apps', 'ajustes'] as const;
+type Tab = (typeof tabs)[number];
 
-interface CapabilityStatus {
-  enabled: boolean;
-  available: boolean;
-  allowed: boolean;
-  mutual: boolean;
-  requiresElevated: boolean;
-  requiresAdb: boolean;
-}
-
-const currentTab = ref(0);
-const searchQuery = ref('');
+const tab = ref<Tab>('início');
+const query = ref('');
 const devices = ref<DeviceInfo[]>([]);
-const selectedDevice = ref<DeviceInfo | null>(null);
-const capabilityStatus = ref<Record<string, CapabilityStatus>>({});
-const connected = ref<Set<string>>(new Set());
-const pairingOffer = ref<{ code: string; qr_svg: string; expires_in_secs: number } | null>(null);
-const pairingBusy = ref(false);
-let pairingTimer: ReturnType<typeof setTimeout> | undefined;
-const pairingCode = ref('');
-const showDrawer = ref(false);
-const drawerType = ref<'pair' | 'features' | 'files' | 'messages'>('pair');
-const toast = ref<{ message: string; type: 'success' | 'error' | 'warning' } | null>(null);
-const batchMode = ref(false);
-const selectedItems = ref<Set<string>>(new Set());
+const selectedId = ref<string | null>(null);
+const connected = ref(new Set<string>());
+const capabilities = ref<Record<string, CapabilityStatus>>({});
+const statuses = ref<Record<string, DeviceStatus>>({});
+const refused = ref(new Set<string>());
+const timeline = ref<TimelineEntry[]>([]);
+const pairing = ref(false);
+const removing = ref<string | null>(null);
+const toast = ref<{ message: string; error: boolean } | null>(null);
+const now = ref(Date.now());
+const nav = ref<HTMLElement | null>(null);
 
-const tabs = [
-  { id: 0, name: 'dispositivos', icon: '📱' },
-  { id: 1, name: 'recursos', icon: '⚡' },
-  { id: 2, name: 'arquivos', icon: '📁' },
-  { id: 3, name: 'ajustes', icon: '⚙️' },
-];
+const selected = computed(() => devices.value.find((d) => d.id === selectedId.value) ?? null);
+const online = computed(() => !!selected.value && connected.value.has(selected.value.id));
+const nameOf = (id: string) => devices.value.find((d) => d.id === id)?.name ?? 'dispositivo';
 
-const panoramaOffsets = [0, -160, -320, -480];
+const showList = computed(() => tab.value === 'recursos' || (tab.value === 'início' && !!plain(query.value)));
 
-const filteredDevices = computed(() => {
-  const q = searchQuery.value.toLowerCase();
-  if (!q) return devices.value;
-  return devices.value.filter(d =>
-    d.name.toLowerCase().includes(q) ||
-    d.platform.toLowerCase().includes(q) ||
-    d.os_version.toLowerCase().includes(q)
-  );
+const groups = computed(() => {
+  const q = plain(query.value);
+  return capabilityGroups
+    .map((g) => ({
+      name: g.name,
+      rows: Object.entries(g.items)
+        .filter(([, label]) => plain(label).includes(q))
+        .map(([key, label]) => ({ key, label, ...describe(capabilities.value[key]) })),
+    }))
+    .filter((g) => g.rows.length);
 });
 
-const contextInfo = computed(() => {
-  if (currentTab.value === 0) return `${devices.value.length} dispositivo${devices.value.length !== 1 ? 's' : ''}`;
-  if (currentTab.value === 1 && selectedDevice.value) return `${Object.keys(capabilityStatus.value).length} recursos`;
-  if (currentTab.value === 2) return 'armazenamento do telefone';
-  return 'configurações';
-});
+const enabledCount = computed(() => Object.values(capabilities.value).filter((c) => c.enabled).length);
+
+function describe(status?: CapabilityStatus): { on: boolean; ready: boolean; state: string } {
+  if (!status?.implemented) return { on: false, ready: false, state: 'em breve' };
+  if (!status.available) return { on: false, ready: false, state: 'falta no telefone' };
+  return { on: status.enabled, ready: true, state: status.enabled ? 'ligado' : 'desligado' };
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function notify(message: string, error = false) {
+  clearTimeout(toastTimer);
+  toast.value = { message, error };
+  toastTimer = setTimeout(() => { toast.value = null; }, 4000);
+}
+
+function record(what: string, info: string) {
+  timeline.value = [{ time: clock(), what, info }, ...timeline.value].slice(0, 30);
+}
 
 async function loadDevices() {
   try {
-    const result = await invoke<DeviceInfo[]>('get_paired_devices');
-    devices.value = result;
-    if (result.length > 0 && !selectedDevice.value) {
-      selectDevice(result[0]);
+    devices.value = await invoke<DeviceInfo[]>('get_paired_devices');
+    if (!selected.value) {
+      const first = devices.value.find((d) => connected.value.has(d.id)) ?? devices.value[0];
+      selectedId.value = first?.id ?? null;
     }
+    await loadSelected();
   } catch (e) {
-    console.error('Failed to load devices:', e);
+    notify(String(e), true);
   }
 }
 
-async function selectDevice(device: DeviceInfo) {
-  selectedDevice.value = device;
-  await loadCapabilityStatus(device.id);
-}
-
-async function loadCapabilityStatus(deviceId: string) {
-  try {
-    const result = await invoke<Record<string, CapabilityStatus>>('get_capability_status', { deviceId });
-    capabilityStatus.value = result;
-  } catch (e) {
-    console.error('Failed to load capability status:', e);
+async function loadSelected() {
+  const deviceId = selectedId.value;
+  if (!deviceId) {
+    capabilities.value = {};
+    return;
   }
+  const [status, snapshot] = await Promise.all([
+    invoke<Record<string, CapabilityStatus>>('get_capability_status', { deviceId }),
+    invoke<DeviceStatus | null>('get_device_status', { deviceId }),
+  ]);
+  if (selectedId.value !== deviceId) return;
+  capabilities.value = status;
+  if (snapshot) statuses.value[deviceId] = snapshot;
 }
 
-function upsertDevice(device: DeviceInfo) {
-  devices.value = [...devices.value.filter(d => d.id !== device.id), device];
+async function select(id: string) {
+  selectedId.value = id;
+  capabilities.value = {};
+  await loadSelected().catch((e) => notify(String(e), true));
 }
 
-async function openPairing() {
-  openDrawer('pair');
-  pairingCode.value = '';
-  await newPairingOffer();
-}
-
-async function newPairingOffer() {
-  clearTimeout(pairingTimer);
-  pairingOffer.value = null;
+async function toggle(key: string, enabled: boolean) {
+  const deviceId = selectedId.value;
+  if (!deviceId) return;
   try {
-    pairingOffer.value = await invoke('start_pairing');
-    pairingTimer = setTimeout(newPairingOffer, pairingOffer.value!.expires_in_secs * 1000);
-  } catch (e) {
-    showToast(String(e), 'error');
-  }
-}
-
-async function pairByCode() {
-  if (pairingBusy.value) return;
-  pairingBusy.value = true;
-  try {
-    const device = await invoke<DeviceInfo>('pair_by_code', { code: pairingCode.value });
-    devicePaired(device);
-  } catch (e) {
-    showToast(String(e), 'error');
-  } finally {
-    pairingBusy.value = false;
-  }
-}
-
-function devicePaired(device: DeviceInfo) {
-  upsertDevice(device);
-  selectDevice(device);
-  closeDrawer();
-  showToast(`Pareado com ${device.name}`, 'success');
-}
-
-async function removeDevice(deviceId: string) {
-  try {
-    await invoke('remove_device', { deviceId });
-    devices.value = devices.value.filter(d => d.id !== deviceId);
-    if (selectedDevice.value?.id === deviceId) {
-      selectedDevice.value = devices.value[0] || null;
-      if (selectedDevice.value) await loadCapabilityStatus(selectedDevice.value.id);
+    await invoke('toggle_feature', { deviceId, capability: key, enabled });
+    if (key === 'Battery') {
+      refused.value.delete(deviceId);
+      if (!enabled) delete statuses.value[deviceId];
+      else if (connected.value.has(deviceId)) await invoke('request_device_status', { deviceId });
     }
-    showToast('Dispositivo removido', 'success');
+    notify(`${capabilityLabel(key)}: ${enabled ? 'ligado' : 'desligado'}`);
   } catch (e) {
-    showToast('Erro ao remover dispositivo', 'error');
+    notify(String(e), true);
   }
+  await loadSelected().catch(() => {});
 }
 
-async function toggleCapability(capability: string, enabled: boolean) {
-  if (!selectedDevice.value) return;
+async function sendText() {
+  const device = selected.value;
+  if (!device) return;
   try {
-    await invoke('toggle_feature', { deviceId: selectedDevice.value.id, capability, enabled });
-    showToast(enabled ? 'Recurso ativado' : 'Recurso desativado', 'success');
-    await loadCapabilityStatus(selectedDevice.value.id);
+    const content = await readText();
+    if (!content) return notify('Não há texto copiado', true);
+    await invoke('send_clipboard_text', { deviceId: device.id, content });
+    record('Texto copiado', `Enviado para ${device.name}`);
+    notify('Texto enviado');
   } catch (e) {
-    showToast('Erro ao alterar recurso', 'error');
+    notify(`Não foi possível enviar: ${e}`, true);
   }
 }
 
-async function sendClipboardText() {
-  if (!selectedDevice.value) return;
+async function remove(id: string) {
+  if (removing.value !== id) {
+    removing.value = id;
+    return;
+  }
+  removing.value = null;
   try {
-    const text = await readText();
-    if (text) {
-      await invoke('send_clipboard_text', { deviceId: selectedDevice.value.id, content: text });
-      showToast('Texto enviado', 'success');
-    }
+    await invoke('remove_device', { deviceId: id });
+    delete statuses.value[id];
+    await loadDevices();
+    notify('Dispositivo removido');
   } catch (e) {
-    showToast(`Não foi possível enviar: ${e}`, 'error');
+    notify(String(e), true);
   }
 }
 
-async function openFiles() {
-  if (!selectedDevice.value) return;
-  try {
-    const files = await open({ multiple: true, directory: false });
-    if (files) {
-      // TODO: chamar upload_file quando houver sessão com o dispositivo
-      showToast('Envio de arquivos ainda não implementado', 'warning');
-    }
-  } catch (e) {
-    showToast('Erro ao enviar arquivos', 'error');
-  }
+async function paired(device: DeviceInfo) {
+  pairing.value = false;
+  selectedId.value = device.id;
+  tab.value = 'início';
+  await loadDevices();
+  notify(`Pareado com ${device.name}`);
 }
 
-function showToast(message: string, type: 'success' | 'error' | 'warning' = 'success') {
-  toast.value = { message, type };
-  setTimeout(() => { toast.value = null; }, 3000);
+function open(next: Tab) {
+  tab.value = next;
+  query.value = '';
+  removing.value = null;
+  // Em janela estreita os títulos não cabem todos.
+  nextTick(() => nav.value?.querySelector('.active')?.scrollIntoView({ inline: 'start', block: 'nearest' }));
 }
 
-function switchTab(tabId: number) {
-  currentTab.value = tabId;
-  batchMode.value = false;
-  selectedItems.value.clear();
-}
+const minimize = () => getCurrentWindow().minimize();
+const maximize = () => getCurrentWindow().toggleMaximize();
+const close = () => getCurrentWindow().close();
 
-function handleTrackTouchStart(e: TouchEvent, _itemId: string) {
-  if (batchMode.value) return;
-  (e.target as HTMLElement).dataset.startX = e.touches[0].clientX.toString();
-}
-
-function handleTrackTouchMove(e: TouchEvent, _itemId: string) {
-  if (batchMode.value) return;
-  const el = e.target as HTMLElement;
-  const startX = parseFloat(el.dataset.startX || '0');
-  const deltaX = e.touches[0].clientX - startX;
-  if (deltaX > 10 && deltaX < 140) {
-    el.style.transform = `translateX(${deltaX}px)`;
-    const swipeBg = el.previousElementSibling as HTMLElement;
-    if (swipeBg) swipeBg.style.opacity = Math.min(deltaX / 80, 1).toString();
-  }
-}
-
-function handleTrackTouchEnd(e: TouchEvent, itemId: string) {
-  if (batchMode.value) return;
-  const el = e.target as HTMLElement;
-  el.style.transition = 'transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1)';
-  el.style.transform = 'translateX(0px)';
-  const swipeBg = el.previousElementSibling as HTMLElement;
-  if (swipeBg) swipeBg.style.opacity = '0';
-  const startX = parseFloat(el.dataset.startX || '0');
-  const deltaX = (e.changedTouches[0] as Touch).clientX - startX;
-  if (deltaX > 75) {
-    openDrawer('features', itemId);
-  }
-}
-
-function handleItemClick(itemId: string) {
-  if (batchMode.value) {
-    if (selectedItems.value.has(itemId)) {
-      selectedItems.value.delete(itemId);
-    } else {
-      selectedItems.value.add(itemId);
-    }
-  }
-}
-
-function toggleBatchMode() {
-  batchMode.value = !batchMode.value;
-  if (!batchMode.value) selectedItems.value.clear();
-}
-
-function openDrawer(type: 'pair' | 'features' | 'files' | 'messages', _itemId?: string) {
-  drawerType.value = type;
-  showDrawer.value = true;
-}
-
-function closeDrawer() {
-  showDrawer.value = false;
-  clearTimeout(pairingTimer);
-  if (pairingOffer.value) {
-    pairingOffer.value = null;
-    invoke('cancel_pairing').catch(() => {});
-  }
-}
-
-function getCapabilityLabel(cap: string): string {
-  const labels: Record<string, string> = {
-    ClipboardText: 'Clipboard (texto)',
-    ClipboardImage: 'Clipboard (imagem)',
-    ClipboardHistory: 'Histórico do clipboard',
-    FileTransfer: 'Transferência de arquivos',
-    FileManager: 'Gerenciador de arquivos',
-    SyncedFolders: 'Pastas sincronizadas',
-    Notifications: 'Notificações',
-    NotificationReply: 'Responder notificações',
-    NotificationActions: 'Ações de notificação',
-    Calls: 'Chamadas',
-    CallHistory: 'Histórico de chamadas',
-    Messages: 'Mensagens (SMS/RCS)',
-    MessagesSend: 'Enviar mensagens',
-    MessagesMms: 'MMS',
-    ScreenMirroring: 'Espelhamento de tela',
-    ScreenRecording: 'Gravação de tela',
-    PhoneApps: 'Apps do telefone no PC',
-    KeyboardInput: 'Teclado do PC no telefone',
-    TouchInput: 'Toque real no telefone',
-    PhoneControls: 'Controles do telefone',
-    Touchpad: 'Touchpad',
-    AirMouse: 'Air Mouse',
-    Keyboard: 'Teclado',
-    VoiceTyping: 'Ditado de voz',
-    PresentationRemote: 'Controle de apresentação',
-    Deck: 'Deck (Stream Deck)',
-    PcFileBrowser: 'Navegador de arquivos do PC',
-    PcLock: 'Bloquear PC',
-    PcSleep: 'Suspender PC',
-    PcWake: 'Acordar PC (WoL)',
-    Webcam: 'Webcam do telefone',
-    PhotoScan: 'Foto e escaneamento',
-    PhoneSpeaker: 'Telefone como caixa de som',
-    PhoneMic: 'Telefone como microfone',
-    PcAudioToPhone: 'Áudio do PC no telefone',
-    MediaControls: 'Controles de mídia',
-    Battery: 'Bateria',
-    FindDevice: 'Encontrar dispositivo',
-    Timeline: 'Linha do tempo',
-    CommandPalette: 'Paleta de comandos',
-    Shelf: 'Prateleira (clipboard)',
-    ConnectionDoctor: 'Diagnóstico de conexão',
-  };
-  return labels[cap] || cap;
-}
+const unlisten: UnlistenFn[] = [];
+let ticker: ReturnType<typeof setInterval> | undefined;
 
 onMounted(async () => {
-  listen<DeviceInfo>('device-paired', (event) => devicePaired(event.payload));
-  listen('pairing-locked', () => {
-    showToast('Códigos errados demais; gerei outro', 'warning');
-    newPairingOffer();
-  });
-  listen('open-pairing', openPairing);
-  listen<string>('device-connected', (event) => { connected.value.add(event.payload); });
-  listen<string>('device-disconnected', (event) => { connected.value.delete(event.payload); });
-  listen<{ capability: string }>('capability-changed', (event) => {
-    showToast(`${getCapabilityLabel(event.payload.capability)} está desligado no outro dispositivo`, 'warning');
-  });
-  
-  listen('device-removed', (event: any) => {
-    devices.value = devices.value.filter(d => d.id !== event.payload);
-  });
-  
-  listen('notification-received', (event: any) => {
-    showToast(`Notificação: ${event.payload.notification.title}`, 'success');
-  });
-  
-  listen('clipboard-received', () => {
-    showToast('Clipboard recebido', 'success');
-  });
-
-  await loadDevices();
+  ticker = setInterval(() => { now.value = Date.now(); }, 30_000);
+  unlisten.push(...await Promise.all([
+    listen<DeviceInfo>('device-paired', (e) => paired(e.payload)),
+    listen('open-pairing', () => { pairing.value = true; }),
+    listen('open-settings', () => open('ajustes')),
+    listen<string>('device-connected', async ({ payload: id }) => {
+      connected.value.add(id);
+      refused.value.delete(id);
+      await loadDevices();
+      record(`${nameOf(id)} conectado`, 'Pela rede local');
+    }),
+    listen<string>('device-disconnected', async ({ payload: id }) => {
+      connected.value.delete(id);
+      record(`${nameOf(id)} desconectado`, 'Fora de alcance');
+      await loadDevices();
+    }),
+    listen<{ deviceId: string; snapshot: DeviceStatus }>('device-status', ({ payload }) => {
+      statuses.value[payload.deviceId] = payload.snapshot;
+      refused.value.delete(payload.deviceId);
+    }),
+    listen<{ deviceId: string; capability: string }>('capability-changed', ({ payload }) => {
+      // O início já explica esse caso; o pedido é automático, não uma ação do usuário.
+      if (payload.capability === 'Battery') {
+        refused.value.add(payload.deviceId);
+        delete statuses.value[payload.deviceId];
+      } else {
+        notify(`${capabilityLabel(payload.capability)} está desligado no outro dispositivo`, true);
+      }
+    }),
+    listen<string>('clipboard-received', ({ payload: id }) => {
+      record('Texto copiado', `Recebido de ${nameOf(id)}`);
+      notify('Texto recebido');
+    }),
+  ]));
   connected.value = new Set(await invoke<string[]>('get_connected_devices'));
+  await loadDevices();
 });
 
-onUnmounted(() => clearTimeout(pairingTimer));
+onUnmounted(() => {
+  unlisten.forEach((stop) => stop());
+  clearInterval(ticker);
+  clearTimeout(toastTimer);
+});
 </script>
 
 <template>
-  <div class="phone-shell" style="
-    width: 100%; max-width: 400px; height: 100vh; max-height: 92vh;
-    background: #000; border-radius: 44px; border: 2px solid #222;
-    box-shadow: 0 30px 90px rgba(0,0,0,0.9), 0 0 0 1px #111;
-    display: flex; flex-direction: column; overflow: hidden;
-    margin: 0 auto;
-  ">
-    <!-- Status Bar -->
-    <div class="flex items-center justify-between px-6 pt-4 pb-2 text-[11px] font-mono text-zinc-500 shrink-0">
-      <div class="flex items-center gap-2">
-        <span class="w-1.5 h-1.5 rounded-full" :class="connected.size ? 'bg-emerald-500' : 'bg-zinc-600'"></span>
-        <span>{{ devices.length }} dispositivo{{ devices.length !== 1 ? 's' : '' }} pareado{{ devices.length !== 1 ? 's' : '' }}</span>
+  <div class="shell">
+    <header data-tauri-drag-region>
+      <nav ref="nav" aria-label="Seções">
+        <button v-for="t in tabs" :key="t" :class="{ active: t === tab }" :aria-current="t === tab ? 'page' : undefined" @click="open(t)">{{ t }}</button>
+      </nav>
+      <div class="window-buttons">
+        <button aria-label="Minimizar" @click="minimize"><svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg></button>
+        <button aria-label="Maximizar" @click="maximize"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z" /></svg></button>
+        <button aria-label="Fechar para a bandeja" @click="close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
       </div>
-      <div class="font-mono">{{ new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) }}</div>
-    </div>
+    </header>
 
-    <!-- Search Bar -->
-    <div class="px-5 pt-1 pb-3 shrink-0">
-      <div class="flex items-center bg-[#0d0d0f] border border-zinc-800/90 focus-within:border-emerald-500 rounded-xl px-3.5 py-2.5 transition-colors">
-        <span class="font-mono text-emerald-400 text-sm mr-2 font-medium">&gt;</span>
-        <input
-          type="text"
-          v-model="searchQuery"
-          placeholder="filtrar dispositivos, recursos..."
-          autocomplete="off"
-          spellcheck="false"
-          class="input-console bg-transparent border-none outline-none text-sm text-white placeholder-zinc-600 font-mono w-full"
-        >
-        <button v-if="searchQuery" @click="searchQuery = ''" class="text-xs font-mono text-zinc-500 hover:text-white px-1.5 py-0.5">[ESC]</button>
+    <div class="content">
+      <div v-if="!selected && tab !== 'ajustes'" class="empty">
+        <p>nenhum dispositivo pareado</p>
+        <button class="primary" @click="pairing = true">parear dispositivo</button>
       </div>
-    </div>
 
-    <!-- Panorama Navigation -->
-    <div class="px-5 pt-1 pb-3 overflow-hidden shrink-0">
-      <div class="panorama-track" :style="{ transform: `translateX(${panoramaOffsets[currentTab]}px)` }">
-        <div
-          v-for="tab in tabs"
-          :key="tab.id"
-          class="panorama-tab"
-          :class="currentTab === tab.id ? 'active' : 'inactive'"
-          @click="switchTab(tab.id)"
-        >
-          {{ tab.name }}
+      <main v-else-if="showList" class="list">
+        <p class="context mono">{{ groups.length ? `${enabledCount} ligados em ${selected!.name}` : 'nada encontrado' }}</p>
+        <div class="columns">
+          <section v-for="g in groups" :key="g.name">
+            <h2 class="mono soft">{{ g.name }}</h2>
+            <button v-for="r in g.rows" :key="r.key" class="row" :class="{ on: r.on }" :disabled="!r.ready" :aria-pressed="r.ready ? r.on : undefined" @click="toggle(r.key, !r.on)">
+              <span>{{ r.label }}</span><span class="mono">{{ r.state }}</span>
+            </button>
+          </section>
         </div>
-      </div>
-      <div class="flex items-center justify-between mt-3 pt-2 border-t border-zinc-900">
-        <span class="font-mono text-[11px] text-zinc-500 uppercase tracking-wider">
-          {{ contextInfo }}
-        </span>
-        <button
-          v-if="currentTab === 1 && selectedDevice"
-          @click="toggleBatchMode"
-          class="font-mono text-[11px] text-zinc-400 hover:text-white px-2.5 py-1 rounded-md bg-zinc-900/90 border border-zinc-800 transition-colors"
-          :class="batchMode ? 'text-emerald-400 border-emerald-500/40' : ''"
-        >
-          {{ batchMode ? '[concluir]' : '[selecionar várias]' }}
-        </button>
-      </div>
-    </div>
+      </main>
 
-    <!-- Main Viewport -->
-    <div class="flex-1 overflow-hidden relative">
-      <!-- Tab 0: Dispositivos -->
-      <div v-show="currentTab === 0" class="h-full overflow-y-auto no-scrollbar pb-28 px-2">
-        <div class="divide-y divide-zinc-900/60">
-          <div v-for="device in filteredDevices" :key="device.id" class="track-row-wrapper">
-            <div class="track-swipe-bg">+ RECURSOS</div>
-            <div
-              class="track-row-content flex items-center justify-between px-3 py-3 cursor-pointer"
-              @click="selectDevice(device)"
-              @touchstart="handleTrackTouchStart($event, device.id)"
-              @touchmove="handleTrackTouchMove($event, device.id)"
-              @touchend="handleTrackTouchEnd($event, device.id)"
-            >
-              <div class="flex items-center gap-3 min-w-0 flex-1">
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-2">
-                    <span class="text-[15px] truncate" :class="selectedDevice?.id === device.id ? 'text-emerald-400 font-medium' : 'text-zinc-100 font-normal'">
-                      {{ device.name }}
-                    </span>
-                    <span class="badge" :class="device.is_trusted ? 'active' : ''">{{ device.platform }}</span>
-                  </div>
-                  <div class="flex items-center gap-2 mt-0.5 text-xs text-zinc-500 truncate">
-                    <span :class="connected.has(device.id) ? 'text-emerald-400' : ''">{{ connected.has(device.id) ? 'conectado' : 'fora de alcance' }}</span>
-                    <span>•</span>
-                    <span class="truncate">{{ device.os_version }}</span>
-                    <span>•</span>
-                    <span class="font-mono text-[10px] text-zinc-600">{{ device.app_version }}</span>
-                  </div>
-                </div>
-              </div>
-              <div class="flex items-center gap-2 shrink-0 ml-2">
-                <button
-                  @click.stop="removeDevice(device.id)"
-                  class="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-500 hover:text-red-400 hover:bg-zinc-900 active:scale-90 transition-all"
-                >
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v12m-6 0h12m-12 0h.01M6 7h12"/></svg>
-                </button>
-              </div>
+      <HomeView
+        v-else-if="tab === 'início'"
+        :device="selected!"
+        :online="online"
+        :seen="ago(selected!.last_seen, now)"
+        :status="statuses[selected!.id] ?? null"
+        :refused="refused.has(selected!.id)"
+        :capabilities="capabilities"
+        :timeline="timeline"
+        @send-text="sendText"
+        @toggle="toggle"
+      />
+
+      <main v-else-if="tab === 'ajustes'" class="list">
+        <div class="columns">
+          <section>
+            <h2 class="mono soft">dispositivos</h2>
+            <div v-for="d in devices" :key="d.id" class="device">
+              <button class="row" :class="{ on: d.id === selectedId }" :aria-pressed="d.id === selectedId" @click="select(d.id)">
+                <span>{{ d.name }}</span><span class="mono">{{ connected.has(d.id) ? 'conectado' : `visto ${ago(d.last_seen, now)}` }}</span>
+              </button>
+              <button class="link" :class="{ danger: removing === d.id }" :aria-label="`Remover ${d.name}`" @click="remove(d.id)" @blur="removing = null">{{ removing === d.id ? 'confirmar' : 'remover' }}</button>
             </div>
-          </div>
-
-          <div v-if="filteredDevices.length === 0" class="py-16 text-center font-mono">
-            <p class="text-sm text-zinc-500">nenhum dispositivo pareado</p>
-            <button @click="openPairing" class="mt-3 btn-primary">parear novo dispositivo</button>
-          </div>
+            <button class="row" @click="pairing = true"><span>Parear dispositivo</span><span class="mono">código ou qr</span></button>
+          </section>
+          <section>
+            <h2 class="mono soft">privacidade</h2>
+            <dl>
+              <div><dt>Conexões</dt><dd class="mono">só na rede local</dd></div>
+              <div><dt>Criptografia</dt><dd class="mono">ponta a ponta, tls 1.3</dd></div>
+              <div><dt>Conta ou nuvem</dt><dd class="mono">nenhuma</dd></div>
+              <div><dt>Chave deste PC</dt><dd class="mono">em arquivo, sem cofre do sistema</dd></div>
+              <div><dt>Versão</dt><dd class="mono">0.1.0</dd></div>
+            </dl>
+          </section>
         </div>
-      </div>
+      </main>
 
-      <!-- Tab 1: Recursos -->
-      <div v-show="currentTab === 1" class="h-full overflow-y-auto no-scrollbar pb-28 px-2" :class="{ hidden: currentTab !== 1 }">
-        <div v-if="selectedDevice" class="space-y-3 pt-2">
-          <div class="flex items-center justify-between px-3">
-            <span class="font-mono text-xs text-zinc-500">{{ selectedDevice.name }}</span>
-            <span class="font-mono text-[11px] text-zinc-500">{{ Object.keys(capabilityStatus).length }} recursos</span>
-          </div>
-          <div class="divide-y divide-zinc-900/60">
-            <div
-              v-for="(status, cap) in capabilityStatus"
-              :key="cap"
-              class="track-row-wrapper"
-            >
-              <div class="track-swipe-bg">{{ status.enabled ? 'DESATIVAR' : 'ATIVAR' }}</div>
-              <div
-                class="track-row-content flex items-center justify-between px-3 py-3 cursor-pointer"
-                @click="batchMode ? handleItemClick(cap) : toggleCapability(cap, !status.enabled)"
-                @touchstart="handleTrackTouchStart($event, cap)"
-                @touchmove="handleTrackTouchMove($event, cap)"
-                @touchend="handleTrackTouchEnd($event, cap)"
-              >
-                <div class="flex items-center gap-3 min-w-0 flex-1">
-                  <div v-if="batchMode" class="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors"
-                    :class="selectedItems.has(cap) ? 'bg-emerald-500 border-emerald-500 text-black' : 'border-zinc-700'">
-                    <svg v-if="selectedItems.has(cap)" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-2">
-                      <span class="text-[15px] truncate" :class="status.enabled ? 'text-emerald-400 font-medium' : 'text-zinc-100 font-normal'">
-                        {{ getCapabilityLabel(cap) }}
-                      </span>
-                      <span v-if="status.requiresElevated" class="badge warning">elevado</span>
-                      <span v-if="status.requiresAdb" class="badge warning">adb</span>
-                    </div>
-                    <div class="flex items-center gap-2 mt-0.5 text-xs text-zinc-500 truncate">
-                      <span :class="status.mutual ? 'text-emerald-400' : 'text-zinc-600'" class="font-mono">
-                        {{ status.mutual ? 'disponível' : 'não suportado pelo outro dispositivo' }}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <div v-if="!batchMode" class="flex items-center gap-2 shrink-0 ml-2">
-                  <label class="relative inline-flex items-center cursor-pointer">
-                    <input type="checkbox" :checked="status.enabled" @change="toggleCapability(cap, !status.enabled)" class="sr-only peer">
-                    <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-emerald-500/30 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
-                  </label>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div v-else class="py-16 text-center font-mono">
-          <p class="text-sm text-zinc-500">selecione um dispositivo</p>
-        </div>
-      </div>
-
-      <!-- Tab 2: Arquivos -->
-      <div v-show="currentTab === 2" class="h-full overflow-y-auto no-scrollbar pb-28 px-5" :class="{ hidden: currentTab !== 2 }">
-        <div class="mb-4 flex items-center justify-between">
-          <span class="font-mono text-xs text-zinc-500">armazenamento do telefone</span>
-          <button @click="openFiles" class="btn-primary text-xs">+ enviar arquivos</button>
-        </div>
-        <div class="space-y-2.5 text-center py-8 font-mono text-zinc-500">
-          <p>navegação de arquivos será implementada</p>
-          <p class="text-xs mt-2">toque em "enviar arquivos" para transferir</p>
-        </div>
-      </div>
-
-      <!-- Tab 3: Ajustes -->
-      <div v-show="currentTab === 3" class="h-full overflow-y-auto no-scrollbar pb-28 px-5" :class="{ hidden: currentTab !== 3 }">
-        <div class="space-y-4 pt-2">
-          <div class="card">
-            <h3 class="text-sm font-medium text-white mb-3">geral</h3>
-            <div class="space-y-3">
-              <label class="flex items-center justify-between cursor-pointer">
-                <span class="text-sm text-white">iniciar minimizado na bandeja</span>
-                <input type="checkbox" class="w-11 h-6 bg-zinc-700 rounded-full appearance-none checked:bg-emerald-500 checked:border-emerald-500 border border-zinc-600 relative after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:w-5 after:h-5 after:bg-white after:rounded-full after:border after:border-zinc-300 after:transition-all checked:after:translate-x-full">
-              </label>
-              <label class="flex items-center justify-between cursor-pointer">
-                <span class="text-sm text-white">verificar atualizações automaticamente</span>
-                <input type="checkbox" checked class="w-11 h-6 bg-zinc-700 rounded-full appearance-none checked:bg-emerald-500 checked:border-emerald-500 border border-zinc-600 relative after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:w-5 after:h-5 after:bg-white after:rounded-full after:border after:border-zinc-300 after:transition-all checked:after:translate-x-full">
-              </label>
-              <label class="flex items-center justify-between cursor-pointer">
-                <span class="text-sm text-white">enviar relatórios de erro anônimos</span>
-                <input type="checkbox" class="w-11 h-6 bg-zinc-700 rounded-full appearance-none checked:bg-emerald-500 checked:border-emerald-500 border border-zinc-600 relative after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:w-5 after:h-5 after:bg-white after:rounded-full after:border after:border-zinc-300 after:transition-all checked:after:translate-x-full">
-              </label>
-            </div>
-          </div>
-
-          <div class="card">
-            <h3 class="text-sm font-medium text-white mb-3">privacidade</h3>
-            <div class="space-y-3">
-              <p class="text-xs text-zinc-500 font-mono">conexões apenas na rede local</p>
-              <p class="text-xs text-zinc-500 font-mono">criptografia de ponta a ponta (TLS 1.3)</p>
-              <p class="text-xs text-zinc-500 font-mono">nenhuma conta ou nuvem necessária</p>
-              <p class="text-xs text-zinc-500 font-mono">chave guardada neste computador, sem cofre do sistema</p>
-            </div>
-          </div>
-
-          <div class="card">
-            <h3 class="text-sm font-medium text-white mb-3">sobre</h3>
-            <div class="space-y-2 text-xs text-zinc-500 font-mono">
-              <div class="flex justify-between"><span>versão</span><span>0.1.0</span></div>
-              <div class="flex justify-between"><span>core</span><span>rust + iroh</span></div>
-              <div class="flex justify-between"><span>protocolo</span><span>QUIC + CBOR</span></div>
-              <div class="flex justify-between"><span>licença</span><span>MPL-2.0 / GPL-3.0</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <div v-else class="empty"><p>{{ tab }} em breve</p></div>
     </div>
 
-    <!-- Batch Action Bar -->
-    <div v-if="batchMode" class="absolute bottom-20 left-4 right-4 bg-zinc-900 border border-zinc-700 rounded-2xl p-3.5 z-30 shadow-2xl flex items-center justify-between">
-      <div>
-        <div class="text-xs font-medium text-white">{{ selectedItems.size }} item{{ selectedItems.size !== 1 ? 's' : '' }} selecionado{{ selectedItems.size !== 1 ? 's' : '' }}</div>
-        <div class="text-[11px] font-mono text-zinc-400">ações em lote</div>
-      </div>
-      <div class="flex items-center gap-2">
-        <button @click="toggleBatchMode" class="px-3 py-2 text-xs text-zinc-400 hover:text-white font-mono">cancelar</button>
-        <button class="px-4 py-2 bg-emerald-500 text-black font-medium text-xs rounded-xl disabled:opacity-40 active:scale-95 transition-all" :disabled="selectedItems.size === 0">aplicar</button>
-      </div>
-    </div>
-
-    <!-- Mini Status Bar (Persistent) -->
-    <div class="bg-[#0b0b0d]/95 backdrop-blur-md border-t border-zinc-900 px-5 py-3.5 shrink-0 z-20">
-      <div class="flex items-center justify-between gap-3">
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-2">
-            <span class="font-mono text-[11px] text-zinc-500">{{ selectedDevice && connected.has(selectedDevice.id) ? 'conectado' : 'desconectado' }}</span>
-            <span v-if="selectedDevice && connected.has(selectedDevice.id)" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            <span v-else class="w-1.5 h-1.5 rounded-full bg-zinc-600"></span>
-          </div>
-        </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <button @click="openPairing" class="w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-emerald-400 hover:bg-zinc-900 active:scale-90 transition-all" title="Parear novo dispositivo">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
-          </button>
-          <button @click="sendClipboardText" class="w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-emerald-400 hover:bg-zinc-900 active:scale-90 transition-all" title="Enviar clipboard">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg>
-          </button>
-        </div>
-      </div>
-    </div>
+    <footer>
+      <label v-if="selected && (tab === 'início' || tab === 'recursos')">
+        <span aria-hidden="true">&gt;</span>
+        <input v-model="query" type="text" aria-label="Filtrar recursos" placeholder="filtrar recursos" autocomplete="off" spellcheck="false" @keydown.esc="query = ''">
+        <button v-if="query" class="link" @click="query = ''">[esc]</button>
+      </label>
+      <p class="mono" :class="{ danger: toast?.error }" aria-live="polite">{{ toast?.message }}</p>
+    </footer>
   </div>
 
-  <!-- Pairing Drawer -->
-  <div v-if="showDrawer && drawerType === 'pair'" class="drawer-backdrop open" @click="closeDrawer"></div>
-  <div v-if="showDrawer && drawerType === 'pair'" class="drawer open">
-    <div class="w-10 h-1 bg-zinc-700 rounded-full mx-auto mb-4"></div>
-    <div class="flex items-center justify-between mb-4">
-      <div>
-        <h3 class="text-sm font-medium text-white">parear dispositivo</h3>
-        <p class="text-xs font-mono text-zinc-400 truncate max-w-[260px] mt-0.5">digite este código no outro dispositivo, ou o dele aqui</p>
-      </div>
-      <button @click="closeDrawer" class="text-xs font-mono text-zinc-500 hover:text-white p-1">[fechar]</button>
-    </div>
-
-    <div class="space-y-4">
-      <div class="text-center py-4">
-        <div v-if="pairingOffer" class="w-48 h-48 mx-auto bg-white rounded-xl p-2 [&>svg]:w-full [&>svg]:h-full" v-html="pairingOffer.qr_svg"></div>
-        <div v-else class="w-48 h-48 mx-auto bg-zinc-900 rounded-xl border border-zinc-800"></div>
-        <p class="text-3xl font-mono text-white tracking-[0.3em] mt-4 select-text">{{ pairingOffer?.code ?? '······' }}</p>
-        <p class="text-xs font-mono text-zinc-500 mt-2">os dois precisam estar na mesma rede</p>
-      </div>
-
-      <div class="flex items-center gap-2">
-        <input
-          type="text"
-          v-model="pairingCode"
-          placeholder="código do outro dispositivo"
-          class="input-console flex-1 text-center text-lg letter-wider font-mono"
-          maxlength="6"
-        >
-        <button @click="pairByCode" class="btn-primary px-4" :disabled="pairingCode.length !== 6 || pairingBusy">{{ pairingBusy ? 'procurando…' : 'parear' }}</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Toast -->
-  <div v-if="toast" class="toast" :class="[toast.type, { show: true }]">
-    <span class="dot"></span>
-    <span>{{ toast.message }}</span>
-  </div>
+  <PairingDrawer v-if="pairing" @close="pairing = false" @paired="paired" @error="notify($event, true)" />
 </template>
 
-<style>
-@media (max-width: 440px) {
-  .phone-shell { max-width: 100vw !important; height: 100vh !important; max-height: 100vh !important; border-radius: 0 !important; border: none !important; }
-}
+<style scoped>
+.shell { height: 100%; padding: 14px clamp(16px, 2.5vw, 32px) 18px; display: flex; flex-direction: column; gap: 16px; }
+header { display: flex; align-items: flex-start; gap: 16px; }
+nav { flex: 1; min-width: 0; display: flex; gap: 28px; overflow-x: auto; scrollbar-width: none; white-space: nowrap; pointer-events: none; }
+nav button { pointer-events: auto; flex: none; padding-bottom: 6px; font-size: 44px; font-weight: 200; letter-spacing: -0.04em; line-height: 1.2; color: var(--faint); transition: color 0.2s ease; }
+nav button:hover { color: var(--secondary); }
+nav button.active { color: var(--fg); }
+.window-buttons { flex: none; display: flex; margin-right: -10px; }
+.window-buttons button { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; color: var(--secondary); }
+.window-buttons button:hover { background: var(--fill); color: var(--fg); }
+.window-buttons svg { width: 16px; height: 16px; }
+
+.content { flex: 1; min-height: 0; margin: 0 -12px; padding: 0 12px; overflow-y: auto; scrollbar-width: none; }
+.empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; font-size: 26px; font-weight: 300; letter-spacing: -0.03em; color: var(--secondary); }
+.context { padding: 10px 0 8px; border-top: 1px solid var(--fill); color: var(--secondary); }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px 32px; margin: 0 -12px; }
+.columns h2 { padding: 6px 12px; }
+.device { display: flex; align-items: center; }
+.device .link { flex: none; padding: 0 12px; }
+dl div { min-height: 44px; padding: 4px 12px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+dd { color: var(--secondary); text-align: right; }
+
+footer { min-height: 46px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+footer label { flex: 1 1 320px; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: var(--field); border: 1px solid var(--border); border-radius: 12px; font: 500 14px var(--font-mono); color: var(--accent-text); }
+footer label:focus-within { border-color: var(--muted); }
+footer input { flex: 1; min-width: 0; height: 44px; font: 400 14px var(--font-mono); color: var(--fg); outline: none; }
+footer p { flex: 1 1 320px; color: var(--secondary); }
 </style>

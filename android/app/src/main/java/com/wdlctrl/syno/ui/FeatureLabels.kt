@@ -37,7 +37,7 @@ fun featureLabel(key: String): String = when (key) {
     "PhoneMic" -> "Telefone como microfone"
     "PcAudioToPhone" -> "Áudio do PC no telefone"
     "MediaControls" -> "Controles de mídia"
-    "Battery" -> "Bateria"
+    "Battery" -> "Estado do telefone"
     "FindDevice" -> "Encontrar dispositivo"
     "Timeline" -> "Linha do tempo"
     "CommandPalette" -> "Paleta de comandos"

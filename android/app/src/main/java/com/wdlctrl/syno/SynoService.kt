@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -38,6 +40,18 @@ class SynoService : Service() {
         }
     }
 
+    /** O sistema avisa a cada variação de tensão; só interessa quando algo visível muda. */
+    private val batteryReceiver = object : BroadcastReceiver() {
+        private var last: Pair<Int?, Boolean>? = null
+
+        override fun onReceive(context: Context, intent: Intent) {
+            val now = intent.batteryPercent() to intent.isPlugged()
+            if (now == last) return
+            last = now
+            syno.publishStatus()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -55,6 +69,7 @@ class SynoService : Service() {
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
 
         syno.start()
+        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         scope.launch {
             syno.state.map { s -> s.devices.filter { it.connected }.map { it.name } }
                 .distinctUntilChanged()
@@ -75,6 +90,7 @@ class SynoService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        unregisterReceiver(batteryReceiver)
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         multicast?.release()
         syno.stop()

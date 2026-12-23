@@ -3,7 +3,7 @@ use syno_core::SynoCore;
 use syno_protocol::{DeviceInfo, Capability, Message, ClipboardItem, FileEntry, Notification, Conversation, MessageAttachment};
 use uuid::Uuid;
 use std::sync::Arc;
-use crate::AppState;
+use crate::{AppState, StatusSnapshot};
 
 #[tauri::command]
 pub async fn pair_by_qr(state: State<'_, AppState>, qr_data: Vec<u8>) -> Result<DeviceInfo, String> {
@@ -181,6 +181,18 @@ pub async fn get_device_info(state: State<'_, AppState>, device_id: Uuid) -> Res
     devices.into_iter().find(|d| d.id == device_id).ok_or("Device not found".to_string())
 }
 
+/// Último estado recebido do telefone nesta execução, se houver.
+#[tauri::command]
+pub async fn get_device_status(state: State<'_, AppState>, device_id: Uuid) -> Result<Option<StatusSnapshot>, String> {
+    Ok(state.statuses.lock().unwrap().get(&device_id).cloned())
+}
+
+/// Pede um estado novo; a resposta chega no evento `device-status`.
+#[tauri::command]
+pub async fn request_device_status(state: State<'_, AppState>, device_id: Uuid) -> Result<(), String> {
+    state.core.send_message(device_id, Message::DeviceStatusRequest).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn get_capability_status(state: State<'_, AppState>, device_id: Uuid) -> Result<serde_json::Value, String> {
     let core = &state.core;
@@ -201,6 +213,7 @@ pub async fn get_capability_status(state: State<'_, AppState>, device_id: Uuid) 
             serde_json::json!({
                 "enabled": is_enabled,
                 "available": is_available,
+                "implemented": Capability::implemented().contains(&cap),
                 "allowed": feature_status.allowed,
                 "mutual": feature_status.mutual,
                 "requiresElevated": feature_status.requires_elevated,

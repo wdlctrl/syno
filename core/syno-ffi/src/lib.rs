@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use syno_core::{CoreEvent, SynoConfig, SynoCore, SynoError};
-use syno_protocol::{Capability, DeviceInfo, Message, Platform};
+use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Message, Platform};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -76,12 +76,28 @@ pub struct PairingOffer {
     pub expires_in_secs: u64,
 }
 
+/// Tamanhos em bytes.
+#[derive(uniffi::Record)]
+pub struct Status {
+    pub battery_level: u8,
+    pub charging: bool,
+    pub power_saver: bool,
+    pub temperature_celsius: Option<f32>,
+    pub storage_total: u64,
+    pub storage_free: u64,
+    pub memory_total: u64,
+    pub memory_free: u64,
+    pub wifi_dbm: Option<i32>,
+}
+
 #[derive(uniffi::Enum)]
 pub enum Event {
     Paired { name: String },
     PairingLocked,
     ConnectionChanged,
     TextReceived { text: String },
+    /// Um PC quer o estado do aparelho agora; responda com `publish_status`.
+    StatusRequested,
 }
 
 /// Chamado em uma thread do Rust.
@@ -200,6 +216,22 @@ impl SynoNode {
         }).await
     }
 
+    /// Envia o estado do aparelho a quem estiver conectado e com o recurso ligado.
+    pub async fn publish_status(&self, status: Status) -> Result<()> {
+        let message = Message::DeviceStatus(DeviceStatus {
+            battery_level: status.battery_level,
+            charging: status.charging,
+            power_saver: status.power_saver,
+            temperature_celsius: status.temperature_celsius,
+            storage_total: status.storage_total,
+            storage_free: status.storage_free,
+            memory_total: status.memory_total,
+            memory_free: status.memory_free,
+            wifi_dbm: status.wifi_dbm,
+        });
+        self.run(move |core| async move { core.broadcast(message).await; Ok(()) }).await
+    }
+
     /// Só retorna quando o outro lado recebeu.
     pub async fn send_text(&self, device_id: String, text: String) -> Result<()> {
         let id = parse_id(&device_id)?;
@@ -247,6 +279,7 @@ fn translate(event: CoreEvent) -> Option<Event> {
         CoreEvent::Connected { .. } | CoreEvent::Disconnected { .. } => Some(Event::ConnectionChanged),
         CoreEvent::Message { message, .. } => match *message {
             Message::ClipboardText { content, .. } => Some(Event::TextReceived { text: content }),
+            Message::DeviceStatusRequest => Some(Event::StatusRequested),
             _ => None,
         },
         // `send_text` já devolve esse caso como erro.

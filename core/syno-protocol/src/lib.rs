@@ -57,7 +57,7 @@ pub enum Capability {
 impl Capability {
     /// Recursos que já funcionam de ponta a ponta. Só estes são anunciados.
     pub fn implemented() -> Vec<Self> {
-        vec![Self::Pairing, Self::ClipboardText]
+        vec![Self::Pairing, Self::ClipboardText, Self::Battery]
     }
 
     pub fn all() -> Vec<Capability> {
@@ -172,6 +172,22 @@ pub struct PairingResponse {
     pub device_info: Option<DeviceInfo>,
     pub session_key: Option<Vec<u8>>,
     pub error: Option<String>,
+}
+
+/// Estado do aparelho. Governado por `Capability::Battery`. Tamanhos em bytes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceStatus {
+    /// De 0 a 100.
+    pub battery_level: u8,
+    pub charging: bool,
+    pub power_saver: bool,
+    pub temperature_celsius: Option<f32>,
+    pub storage_total: u64,
+    pub storage_free: u64,
+    pub memory_total: u64,
+    pub memory_free: u64,
+    /// `None` fora do Wi-Fi ou quando o sistema não informa.
+    pub wifi_dbm: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -290,7 +306,9 @@ pub enum Message {
     MediaInfo { title: String, artist: String, album: String, artwork: Option<Vec<u8>>, position: u64, duration: u64 },
 
     // System
-    BatteryInfo { level: u8, charging: bool, saver: bool },
+    /// Pede um `DeviceStatus` na hora, sem esperar a próxima mudança.
+    DeviceStatusRequest,
+    DeviceStatus(DeviceStatus),
     FindDeviceRing,
     FindDeviceStop,
 

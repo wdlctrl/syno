@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 data class SynoState(
     val devices: List<Device> = emptyList(),
@@ -94,11 +95,23 @@ class SynoRepository(private val app: Context) : EventListener {
         val id = _state.value.selectedId ?: return@launch
         node().setFeature(id, key, enabled)
         refresh()
+        if (key == "Battery" && enabled) publishStatus()
     }
 
     fun remove(id: String) = launch {
         node().removeDevice(id)
         refresh()
+    }
+
+    /** Manda o estado do aparelho aos PCs conectados com o recurso ligado. */
+    fun publishStatus() = launch {
+        val status = try {
+            withContext(Dispatchers.IO) { readStatus(app) }
+        } catch (e: IOException) {
+            Log.w("syno", "não foi possível ler o estado do aparelho", e)
+            null
+        }
+        status?.let { node().publishStatus(it) }
     }
 
     // ---- Pareamento ----
@@ -169,6 +182,7 @@ class SynoRepository(private val app: Context) : EventListener {
                     if (_state.value.pairing != null) openPairing()
                 }
                 Event.ConnectionChanged -> refresh()
+                Event.StatusRequested -> publishStatus()
                 is Event.TextReceived -> {
                     withContext(Dispatchers.Main) {
                         app.getSystemService(ClipboardManager::class.java)

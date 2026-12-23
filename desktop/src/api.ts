@@ -1,0 +1,151 @@
+export interface DeviceInfo {
+  id: string;
+  name: string;
+  platform: string;
+  os_version: string;
+  app_version: string;
+  last_seen: string;
+}
+
+export interface CapabilityStatus {
+  enabled: boolean;
+  /** Os dois dispositivos têm o recurso. */
+  available: boolean;
+  /** Este app já tem o recurso. */
+  implemented: boolean;
+}
+
+/** Espelha `StatusSnapshot` do backend. Tamanhos em bytes. */
+export interface DeviceStatus {
+  battery_level: number;
+  charging: boolean;
+  power_saver: boolean;
+  temperature_celsius: number | null;
+  storage_total: number;
+  storage_free: number;
+  memory_total: number;
+  memory_free: number;
+  wifi_dbm: number | null;
+  received_at: string;
+}
+
+export interface PairingOffer {
+  code: string;
+  qr_svg: string;
+  expires_in_secs: number;
+}
+
+export interface TimelineEntry {
+  time: string;
+  what: string;
+  info: string;
+}
+
+export const capabilityGroups: { name: string; items: Record<string, string> }[] = [
+  {
+    name: 'copiar e enviar',
+    items: {
+      ClipboardText: 'Texto copiado',
+      ClipboardImage: 'Imagens copiadas',
+      ClipboardHistory: 'Histórico do clipboard',
+      Shelf: 'Prateleira',
+      FileTransfer: 'Enviar arquivos',
+      FileManager: 'Arquivos do telefone',
+      SyncedFolders: 'Pastas sincronizadas',
+      PcFileBrowser: 'Arquivos do PC no telefone',
+    },
+  },
+  {
+    name: 'avisos e conversas',
+    items: {
+      Notifications: 'Notificações',
+      NotificationReply: 'Responder notificações',
+      NotificationActions: 'Ações de notificação',
+      Calls: 'Chamadas',
+      CallHistory: 'Histórico de chamadas',
+      Messages: 'Mensagens',
+      MessagesSend: 'Enviar mensagens',
+      MessagesMms: 'MMS',
+    },
+  },
+  {
+    name: 'tela e apps',
+    items: {
+      ScreenMirroring: 'Espelhar tela',
+      ScreenRecording: 'Gravar tela',
+      PhoneApps: 'Apps do telefone no PC',
+      TouchInput: 'Toque na tela espelhada',
+      KeyboardInput: 'Teclado do PC no telefone',
+      PhoneControls: 'Controles do telefone',
+      Webcam: 'Telefone como webcam',
+      PhotoScan: 'Foto e digitalização',
+    },
+  },
+  {
+    name: 'telefone como controle',
+    items: {
+      Touchpad: 'Touchpad',
+      AirMouse: 'Mouse por movimento',
+      Keyboard: 'Teclado',
+      VoiceTyping: 'Ditado por voz',
+      PresentationRemote: 'Controle de apresentação',
+      Deck: 'Painel de botões',
+      CommandPalette: 'Paleta de comandos',
+    },
+  },
+  {
+    name: 'som',
+    items: {
+      MediaControls: 'Controles de mídia',
+      PhoneSpeaker: 'Telefone como caixa de som',
+      PhoneMic: 'Telefone como microfone',
+      PcAudioToPhone: 'Áudio do PC no telefone',
+    },
+  },
+  {
+    name: 'aparelhos',
+    items: {
+      Battery: 'Estado do telefone',
+      FindDevice: 'Encontrar telefone',
+      Timeline: 'Linha do tempo',
+      ConnectionDoctor: 'Diagnóstico de conexão',
+      PcLock: 'Bloquear o PC',
+      PcSleep: 'Suspender o PC',
+      PcWake: 'Acordar o PC',
+    },
+  },
+];
+
+export function capabilityLabel(key: string): string {
+  return capabilityGroups.find((g) => key in g.items)?.items[key] ?? key;
+}
+
+const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+
+/** Armazenamento é vendido em GB decimais; memória, em GB binários. */
+export const storageGb = (bytes: number) => `${number.format(Math.round(bytes / 1e9))} GB`;
+export const memoryGb = (bytes: number) => number.format(bytes / 2 ** 30);
+export const celsius = (value: number) => `${number.format(value)} °C`;
+
+export function wifiLabel(dbm: number | null): string {
+  if (dbm === null) return 'wi-fi sem leitura';
+  return `wi-fi, sinal ${dbm >= -60 ? 'forte' : dbm >= -72 ? 'médio' : 'fraco'}`;
+}
+
+export function clock(date: string | Date = new Date()): string {
+  return new Date(date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+export function ago(date: string, now: number): string {
+  const minutes = Math.floor((now - new Date(date).getTime()) / 60000);
+  if (minutes < 1) return 'agora há pouco';
+  if (minutes < 60) return `há ${minutes} min`;
+  if (minutes < 24 * 60) return `há ${Math.floor(minutes / 60)} h`;
+  const days = Math.floor(minutes / (24 * 60));
+  return days === 1 ? 'há 1 dia' : `há ${days} dias`;
+}
+
+/** Para filtrar sem depender de acento nem de maiúscula. */
+export function plain(text: string): string {
+  return text.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}

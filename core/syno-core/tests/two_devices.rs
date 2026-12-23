@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use syno_core::*;
-use syno_protocol::{Capability, DeviceInfo, Message, Platform};
+use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Message, Platform};
 use tempfile::TempDir;
 use tokio::sync::broadcast::Receiver;
 use tokio::time::timeout;
@@ -199,6 +199,49 @@ async fn simultaneous_dials_leave_a_working_session() {
         b.send_message(a_id, text("ainda aqui")).await.unwrap_or_else(|e| panic!("rodada {round}: {e}"));
         assert_eq!(next_text(&mut ea).await, "ainda aqui");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_is_requested_and_published_only_while_enabled() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (pc, phone) = (device("pc", &da).await, device("phone", &db).await);
+    let pc_id = pair(&pc, &phone).await.id;
+    let phone_id = pc.get_paired_devices().await.unwrap()[0].id;
+    let (mut at_pc, mut at_phone) = (pc.subscribe(), phone.subscribe());
+    let status = DeviceStatus {
+        battery_level: 78,
+        charging: true,
+        power_saver: false,
+        temperature_celsius: Some(31.5),
+        storage_total: 128_000_000_000,
+        storage_free: 46_000_000_000,
+        memory_total: 8_000_000_000,
+        memory_free: 2_900_000_000,
+        wifi_dbm: Some(-52),
+    };
+
+    pc.send_message(phone_id, Message::DeviceStatusRequest).await.unwrap();
+    pc.confirm_delivery(phone_id, WAIT).await.unwrap();
+    let asked = std::iter::from_fn(|| at_phone.try_recv().ok())
+        .any(|e| matches!(e, CoreEvent::Message { message, .. } if matches!(*message, Message::DeviceStatusRequest)));
+    assert!(asked, "o pedido não chegou");
+
+    phone.broadcast(Message::DeviceStatus(status.clone())).await;
+    phone.confirm_delivery(pc_id, WAIT).await.unwrap();
+    let received = std::iter::from_fn(|| at_pc.try_recv().ok()).find_map(|e| match e {
+        CoreEvent::Message { message, .. } => match *message {
+            Message::DeviceStatus(s) => Some(s),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!(received, Some(status.clone()));
+
+    // Desligado no telefone, nada sai de lá.
+    phone.toggle_feature(pc_id, Capability::Battery, false).await.unwrap();
+    phone.broadcast(Message::DeviceStatus(status)).await;
+    phone.confirm_delivery(pc_id, WAIT).await.unwrap();
+    assert!(!std::iter::from_fn(|| at_pc.try_recv().ok()).any(|e| matches!(e, CoreEvent::Message { .. })));
 }
 
 /// Precisa de uma rede com multicast.

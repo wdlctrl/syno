@@ -1,191 +1,57 @@
 @import "tailwindcss";
 
-@theme {
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+/* Paleta do Akoue (compose/theme/Theme.kt). */
+:root {
+  --font-sans: 'Inter', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
+  --bg: #000;
+  --surface: #0c0c0e;
+  --sheet: #0e0e10;
+  --sheet-border: #26262a;
+  --field: #0d0d0f;
+  --well: #09090b;
+  --fill: #18181b;
+  --border: #27272a;
+  --border-strong: #3f3f46;
+  --faint: #52525b;
+  --muted: #71717a;
+  /* Entre muted e secondary: texto pequeno que ainda precisa ser legível. */
+  --soft-text: #8a8a93;
+  --secondary: #a1a1aa;
+  --text: #f4f4f5;
+  --fg: #fff;
+  --accent: #10b981;
+  --accent-text: #34d399;
+  --danger-text: #f87171;
 }
 
-/* Em camadas para que as classes utilitárias do Tailwind tenham precedência. */
 @layer base {
-  :root {
-    --bg-pure: #000000;
-    --surface-1: #0c0c0e;
-    --surface-2: #161616;
-    --accent: #ffffff;
-    --accent-emerald: #10b981;
-    --accent-amber: #f59e0b;
-    --text-primary: #ffffff;
-    --text-secondary: #888888;
-    --text-muted: #444444;
-    --border-subtle: #26262a;
-    --border-strong: #3f3f46;
-  }
-
-  * {
-    box-sizing: border-box;
-    -webkit-tap-highlight-color: transparent;
-    user-select: none;
-    margin: 0;
-    padding: 0;
-  }
-
-  html, body, #app {
-    height: 100%;
-    width: 100%;
-    overflow: hidden;
-  }
-
-  body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: #09090b;
-    color: var(--text-primary);
-  }
+  * { user-select: none; }
+  html, body, #app { height: 100%; }
+  body { overflow: hidden; background: var(--bg); color: var(--text); font: 15px/1.4 var(--font-sans); }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; }
+  input { user-select: text; }
+  :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 }
 
 @layer components {
-  .no-scrollbar::-webkit-scrollbar { display: none; }
-  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  .mono { font-family: var(--font-mono); font-size: 12px; }
+  .soft { color: var(--secondary); }
+  .faint { color: var(--soft-text); }
+  .on { color: var(--accent-text); }
+  .danger { color: var(--danger-text) !important; }
 
-  .panorama-track {
-    display: flex;
-    transition: transform 0.38s cubic-bezier(0.16, 1, 0.3, 1);
-    will-change: transform;
-  }
+  .link { min-height: 44px; padding: 0 4px; font: 12px var(--font-mono); color: var(--accent-text); }
+  .primary { min-height: 44px; padding: 0 18px; border-radius: 12px; background: var(--fg); color: #000; font: 500 13px var(--font-mono); letter-spacing: 0; }
+  .primary:disabled { opacity: 0.4; }
 
-  .panorama-tab {
-    font-size: 2.5rem;
-    font-weight: 200;
-    letter-spacing: -0.04em;
-    line-height: 1;
-    padding-right: 24px;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: color 0.3s ease, opacity 0.3s ease;
-  }
-
-  .panorama-tab.active { color: #fff; }
-  .panorama-tab.inactive { color: #26262a; }
-
-  .track-row-wrapper { position: relative; overflow: hidden; }
-  .track-swipe-bg {
-    position: absolute; inset: 0;
-    background: linear-gradient(90deg, #10b981 0%, #059669 100%);
-    display: flex; align-items: center; padding-left: 20px;
-    color: #000; font-weight: 600; font-size: 0.75rem;
-    letter-spacing: 0.05em; opacity: 0;
-    transition: opacity 0.15s ease;
-  }
-  .track-row-content {
-    background-color: var(--bg-pure);
-    position: relative; z-index: 2;
-    transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
-    will-change: transform;
-  }
-  .track-row-content:active { background-color: #111111; }
-
-  .drawer-backdrop {
-    position: fixed; inset: 0;
-    background: rgba(0, 0, 0, 0.78);
-    backdrop-filter: blur(4px);
-    z-index: 50; opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.25s ease;
-  }
-  .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
-
-  .drawer {
-    position: fixed; left: 0; right: 0; bottom: 0;
-    background-color: #0e0e10;
-    border-top: 1px solid var(--border-subtle);
-    border-top-left-radius: 24px;
-    border-top-right-radius: 24px;
-    z-index: 51;
-    transform: translateY(100%);
-    transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
-    padding: 20px 20px 32px 20px;
-    max-height: 75%;
-    display: flex; flex-direction: column;
-  }
-  .drawer.open { transform: translateY(0); }
-
-  input[type="range"].tactile-scrubber {
-    -webkit-appearance: none; width: 100%; height: 28px;
-    background: transparent; cursor: pointer;
-  }
-  input[type="range"].tactile-scrubber::-webkit-slider-runnable-track {
-    width: 100%; height: 3px; background: #262626; border-radius: 2px;
-  }
-  input[type="range"].tactile-scrubber::-webkit-slider-thumb {
-    -webkit-appearance: none; height: 14px; width: 14px; border-radius: 50%;
-    background: #ffffff; margin-top: -5.5px;
-    box-shadow: 0 0 10px rgba(255,255,255,0.5);
-    transition: transform 0.12s ease;
-  }
-  input[type="range"].tactile-scrubber:active::-webkit-slider-thumb { transform: scale(1.45); }
-
-  @keyframes eqBar { 0%, 100% { height: 3px; } 50% { height: 12px; } }
-  .eq-bar { width: 2px; background-color: #10b981; animation: eqBar 0.8s ease-in-out infinite; }
-  .eq-bar:nth-child(2) { animation-delay: 0.2s; }
-  .eq-bar:nth-child(3) { animation-delay: 0.4s; }
-
-  .toast {
-    position: fixed; top: 60px; left: 50%; transform: translateX(-50%);
-    background: #18181b; border: 1px solid var(--border-subtle);
-    color: #fff; padding: 12px 20px; border-radius: 9999px;
-    font-size: 12px; font-family: 'JetBrains Mono', monospace;
-    display: flex; align-items: center; gap: 8px;
-    opacity: 0; transition: opacity 0.2s ease; z-index: 100;
-    pointer-events: none;
-  }
-  .toast.show { opacity: 1; }
-  .toast .dot { width: 6px; height: 6px; border-radius: 50%; background: #10b981; }
-
-  .btn-primary {
-    background: #fff; color: #000;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 11px; font-weight: 500;
-    padding: 10px 16px; border-radius: 12px;
-    border: none; cursor: pointer;
-    transition: transform 0.1s ease, background 0.2s ease;
-  }
-  .btn-primary:hover { background: #e4e4e7; }
-  .btn-primary:active { transform: scale(0.98); }
-  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
-
-  .btn-secondary {
-    background: transparent; color: #fff;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 11px; font-weight: 500;
-    padding: 10px 16px; border-radius: 12px;
-    border: 1px solid var(--border-subtle); cursor: pointer;
-    transition: border-color 0.2s ease, background 0.2s ease;
-  }
-  .btn-secondary:hover { border-color: var(--border-strong); background: #18181b; }
-  .btn-secondary:active { transform: scale(0.98); }
-
-  .input-console {
-    background: #0d0d0f; border: 1px solid var(--border-subtle);
-    border-radius: 16px; padding: 14px 16px;
-    font-family: 'JetBrains Mono', monospace; font-size: 13px;
-    color: #fff; outline: none; width: 100%;
-    transition: border-color 0.2s ease;
-  }
-  .input-console:focus { border-color: var(--accent-emerald); }
-  .input-console::placeholder { color: #52525b; }
-
-  .card {
-    background: #0c0c0e; border: 1px solid var(--border-subtle);
-    border-radius: 20px; padding: 16px;
-  }
-
-  .badge {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 10px; font-weight: 500;
-    padding: 4px 10px; border-radius: 9999px;
-    background: #18181b; color: #71717a;
-    border: 1px solid var(--border-subtle);
-  }
-  .badge.active { background: #052e16; color: #10b981; border-color: #064e20; }
-  .badge.warning { background: #3f2a0a; color: #f59e0b; border-color: #5c3a0c; }
-  .badge.danger { background: #3f0a0a; color: #f87171; border-color: #5c0c0c; }
+  .row { width: 100%; min-height: 46px; padding: 4px 12px; border-radius: 12px; display: flex; align-items: center; justify-content: space-between; gap: 14px; text-align: left; }
+  .row:not(:disabled):hover { background: var(--surface); }
+  .row .mono { flex: none; color: var(--soft-text); }
+  .row:disabled { color: var(--secondary); }
+  .row.on { font-weight: 500; }
+  .row.on .mono { color: var(--accent-text); }
 }

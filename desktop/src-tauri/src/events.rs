@@ -5,7 +5,7 @@ use tokio::sync::broadcast::error::RecvError;
 use syno_protocol::{DeviceInfo, Capability, Message, Notification, Conversation, ClipboardItem, FileEntry};
 use uuid::Uuid;
 use std::sync::Arc;
-use crate::AppState;
+use crate::{StatusSnapshot, Statuses};
 
 pub fn emit_device_paired(app: &AppHandle, device: &DeviceInfo) {
     let _ = app.emit("device-paired", device);
@@ -93,21 +93,30 @@ pub fn emit_capability_changed(app: &AppHandle, device_id: Uuid, capability: Cap
     }));
 }
 
-pub fn emit_battery_update(app: &AppHandle, device_id: Uuid, level: u8, charging: bool) {
-    let _ = app.emit("battery-update", serde_json::json!({
+pub fn emit_device_status(app: &AppHandle, device_id: Uuid, snapshot: &StatusSnapshot) {
+    let _ = app.emit("device-status", serde_json::json!({
         "deviceId": device_id,
-        "level": level,
-        "charging": charging
+        "snapshot": snapshot
     }));
 }
 
 /// Repassa os eventos do núcleo para a interface.
-pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>) {
+pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statuses) {
     let mut events = core.subscribe();
     tauri::async_runtime::spawn(async move {
         loop {
             match events.recv().await {
-                Ok(event) => forward(&app, event),
+                Ok(event) => {
+                    if let CoreEvent::Connected { device_id } = event {
+                        let core = core.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(e) = core.send_message(device_id, Message::DeviceStatusRequest).await {
+                                tracing::debug!("estado não pedido a {device_id}: {e}");
+                            }
+                        });
+                    }
+                    forward(&app, &statuses, event);
+                }
                 Err(RecvError::Lagged(n)) => tracing::warn!("{n} eventos perdidos"),
                 Err(RecvError::Closed) => break,
             }
@@ -115,7 +124,7 @@ pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>) {
     });
 }
 
-fn forward(app: &AppHandle, event: CoreEvent) {
+fn forward(app: &AppHandle, statuses: &Statuses, event: CoreEvent) {
     match event {
         CoreEvent::Paired { device } => emit_device_paired(app, &device),
         CoreEvent::PairingLocked => {
@@ -128,15 +137,19 @@ fn forward(app: &AppHandle, event: CoreEvent) {
             let _ = app.emit("device-disconnected", device_id);
         }
         CoreEvent::Refused { device_id, capability } => emit_capability_changed(app, device_id, capability, false),
-        CoreEvent::Message { device_id, message } => {
-            if let Message::ClipboardText { content, .. } = *message {
-                match app.clipboard().write_text(content) {
-                    Ok(()) => {
-                        let _ = app.emit("clipboard-received", device_id);
-                    }
-                    Err(e) => tracing::warn!("não foi possível gravar o clipboard: {e}"),
+        CoreEvent::Message { device_id, message } => match *message {
+            Message::ClipboardText { content, .. } => match app.clipboard().write_text(content) {
+                Ok(()) => {
+                    let _ = app.emit("clipboard-received", device_id);
                 }
+                Err(e) => tracing::warn!("não foi possível gravar o clipboard: {e}"),
+            },
+            Message::DeviceStatus(status) => {
+                let snapshot = StatusSnapshot { status, received_at: chrono::Utc::now() };
+                statuses.lock().unwrap().insert(device_id, snapshot.clone());
+                emit_device_status(app, device_id, &snapshot);
             }
-        }
+            _ => {}
+        },
     }
 }

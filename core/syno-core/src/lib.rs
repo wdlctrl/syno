@@ -308,6 +308,15 @@ impl SynoCore {
         session.send(message).await
     }
 
+    /// Envia a quem estiver conectado e com o recurso ligado; pula os demais.
+    pub async fn broadcast(&self, message: Message) {
+        for device_id in self.connected_devices().await {
+            if let Err(e) = self.send_message(device_id, message.clone()).await {
+                tracing::debug!("não enviado para {device_id}: {e}");
+            }
+        }
+    }
+
     /// Conecta se preciso, envia e só retorna quando o outro lado recebeu.
     pub async fn deliver(&self, device_id: Uuid, message: Message, timeout: Duration) -> Result<()> {
         self.connect_device(device_id).await?;

@@ -6,7 +6,6 @@ pub fn setup_window<R: tauri::Runtime>(app: &AppHandle<R>) -> tauri::Result<()> 
     
     window.set_decorations(false).ok();
     window.set_shadow(true).ok();
-    window.set_background_color(Some(tauri::window::Color(0, 0, 0, 0))).ok();
     
     #[cfg(target_os = "macos")]
     {
@@ -44,10 +43,9 @@ pub fn setup_global_shortcuts<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(
 pub fn create_main_window<R: tauri::Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::WebviewWindow<R>> {
     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("/".into()))
         .title("syno")
-        .inner_size(400.0, 820.0)
-        .min_inner_size(360.0, 600.0)
+        .inner_size(1280.0, 880.0)
+        .min_inner_size(420.0, 600.0)
         .decorations(false)
-        .transparent(true)
         .resizable(true)
         .visible(true)
         .build()

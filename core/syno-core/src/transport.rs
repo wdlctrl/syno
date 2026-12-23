@@ -369,9 +369,11 @@ impl TransportManager {
         info.is_trusted = true;
         self.trust_store.upsert_device(info.clone()).await?;
         self.capabilities.set_remote_capabilities(info.id, info.capabilities.clone()).await;
-        // Único recurso ligado por padrão; os demais são opt-in.
-        if self.capabilities.is_mutual(info.id, Capability::ClipboardText).await {
-            self.features.set_feature(info.id, Capability::ClipboardText, true).await?;
+        // Ligados por padrão; os demais recursos são opt-in.
+        for capability in [Capability::ClipboardText, Capability::Battery] {
+            if self.capabilities.is_mutual(info.id, capability).await {
+                self.features.set_feature(info.id, capability, true).await?;
+            }
         }
         Ok(info)
     }
@@ -547,6 +549,7 @@ impl TransportManager {
 pub(crate) fn required_capability(message: &Message) -> Option<Capability> {
     match message {
         Message::ClipboardText { .. } => Some(Capability::ClipboardText),
+        Message::DeviceStatusRequest | Message::DeviceStatus(_) => Some(Capability::Battery),
         _ => None,
     }
 }

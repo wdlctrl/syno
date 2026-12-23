@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use syno_core::{SynoCore, SynoConfig};
-use syno_protocol::{Capability, Platform};
+use syno_protocol::{Capability, DeviceStatus, Platform};
 use tauri::{Manager, State, WindowEvent};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
 mod commands;
 mod events;
@@ -15,8 +17,19 @@ use events::*;
 use tray::*;
 use window::*;
 
+/// Estado do telefone e quando ele chegou.
+#[derive(Clone, serde::Serialize)]
+pub struct StatusSnapshot {
+    #[serde(flatten)]
+    status: DeviceStatus,
+    received_at: chrono::DateTime<chrono::Utc>,
+}
+
+type Statuses = Arc<Mutex<HashMap<Uuid, StatusSnapshot>>>;
+
 struct AppState {
     core: Arc<SynoCore>,
+    statuses: Statuses,
 }
 
 #[tokio::main]
@@ -41,7 +54,8 @@ async fn main() {
     let core = SynoCore::new(config).await.expect("Failed to create SynoCore");
     core.start().await.expect("Failed to start SynoCore");
 
-    let app_state = AppState { core: core.clone() };
+    let statuses = Statuses::default();
+    let app_state = AppState { core: core.clone(), statuses: statuses.clone() };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -60,7 +74,7 @@ async fn main() {
             if let Err(e) = setup_global_shortcuts(app.handle()) {
                 tracing::warn!("atalho global indisponível: {e}");
             }
-            start_event_listener(app.handle().clone(), core);
+            start_event_listener(app.handle().clone(), core, statuses);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -87,6 +101,8 @@ async fn main() {
             stop_screen_mirror,
             get_device_info,
             get_capability_status,
+            get_device_status,
+            request_device_status,
             open_command_palette,
         ])
         .on_window_event(|window, event| {

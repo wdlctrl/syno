@@ -35,18 +35,30 @@ class Mirrored(val item: PhoneNotification, val audible: Boolean, val alertsOnce
 class NotificationListener : NotificationListenerService() {
     private val appIcons = HashMap<String, ByteArray?>()
 
+    var media: MediaWatcher? = null
+        private set
+
     override fun onListenerConnected() {
         current = this
+        if (media == null) media = MediaWatcher(this) { syno.mediaChanged() }.also { it.start() }
         syno.notificationsChanged()
     }
 
     override fun onListenerDisconnected() {
         if (current === this) current = null
+        stopMedia()
         syno.notificationsChanged()
+        syno.mediaChanged()
+    }
+
+    private fun stopMedia() {
+        media?.stop()
+        media = null
     }
 
     override fun onDestroy() {
         if (current === this) current = null
+        stopMedia()
         super.onDestroy()
     }
 
@@ -60,7 +72,8 @@ class NotificationListener : NotificationListenerService() {
         val active = active()
         val groups = active.filterNot { it.isSummary() }.map { it.groupKey }.toSet()
         return active
-            .filter { it.packageName != packageName && !it.isOngoing }
+            // As de players já aparecem nos controles de mídia.
+            .filter { it.packageName != packageName && !it.isOngoing && !it.isPlayer() }
             // O resumo só repete o que os itens do grupo já dizem.
             .filterNot { it.isSummary() && it.groupKey in groups }
             .sortedByDescending { it.postTime }
@@ -161,6 +174,8 @@ class NotificationListener : NotificationListenerService() {
     private fun Notification.Action.textInput(): RemoteInput? = remoteInputs?.find { it.allowFreeFormInput }
 
     private fun StatusBarNotification.isSummary() = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+
+    private fun StatusBarNotification.isPlayer() = notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
 
     private fun appLabel(sbn: StatusBarNotification): String = try {
         packageManager.getApplicationLabel(appInfo(sbn.packageName)).toString()

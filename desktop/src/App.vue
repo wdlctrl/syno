@@ -8,7 +8,7 @@ import HomeView from './components/HomeView.vue';
 import PairingDrawer from './components/PairingDrawer.vue';
 import {
   ago, capabilityGroups, capabilityLabel, clock, plain,
-  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type PhoneNotifications, type TimelineEntry, type Transfer,
+  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer, type PhoneNotifications, type TimelineEntry, type Transfer,
 } from './api';
 
 const tabs = ['início', 'mensagens', 'recursos', 'arquivos', 'apps', 'ajustes'] as const;
@@ -24,6 +24,8 @@ const statuses = ref<Record<string, DeviceStatus>>({});
 const refused = ref(new Set<string>());
 const notifications = ref<Record<string, PhoneNotifications>>({});
 const notificationsRefused = ref(new Set<string>());
+const players = ref<Record<string, MediaPlayer>>({});
+const playersRefused = ref(new Set<string>());
 const timeline = ref<TimelineEntry[]>([]);
 const transfers = ref<Transfer[]>([]);
 const pairing = ref(false);
@@ -90,15 +92,17 @@ async function loadSelected() {
     capabilities.value = {};
     return;
   }
-  const [status, snapshot, list] = await Promise.all([
+  const [status, snapshot, list, player] = await Promise.all([
     invoke<Record<string, CapabilityStatus>>('get_capability_status', { deviceId }),
     invoke<DeviceStatus | null>('get_device_status', { deviceId }),
     invoke<PhoneNotifications | null>('get_notifications', { deviceId }),
+    invoke<MediaPlayer | null>('get_media', { deviceId }),
   ]);
   if (selectedId.value !== deviceId) return;
   capabilities.value = status;
   if (snapshot) statuses.value[deviceId] = snapshot;
   if (list) notifications.value[deviceId] = list;
+  if (player) players.value[deviceId] = player;
 }
 
 async function select(id: string) {
@@ -121,6 +125,11 @@ async function toggle(key: string, enabled: boolean) {
       notificationsRefused.value.delete(deviceId);
       if (!enabled) delete notifications.value[deviceId];
       else if (connected.value.has(deviceId)) await invoke('request_notifications', { deviceId });
+    }
+    if (key === 'MediaControls') {
+      playersRefused.value.delete(deviceId);
+      if (!enabled) delete players.value[deviceId];
+      else if (connected.value.has(deviceId)) await invoke('request_media', { deviceId });
     }
     notify(`${capabilityLabel(key)}: ${enabled ? 'ligado' : 'desligado'}`);
   } catch (e) {
@@ -188,6 +197,7 @@ async function remove(id: string) {
     await invoke('remove_device', { deviceId: id });
     delete statuses.value[id];
     delete notifications.value[id];
+    delete players.value[id];
     await loadDevices();
     notify('Dispositivo removido');
   } catch (e) {
@@ -238,11 +248,13 @@ onMounted(async () => {
       connected.value.add(id);
       refused.value.delete(id);
       notificationsRefused.value.delete(id);
+      playersRefused.value.delete(id);
       await loadDevices();
       record(`${nameOf(id)} conectado`, 'Pela rede local');
     }),
     listen<string>('device-disconnected', async ({ payload: id }) => {
       connected.value.delete(id);
+      delete players.value[id];
       record(`${nameOf(id)} desconectado`, 'Fora de alcance');
       await loadDevices();
     }),
@@ -258,6 +270,9 @@ onMounted(async () => {
       } else if (payload.capability === 'Notifications') {
         notificationsRefused.value.add(payload.deviceId);
         delete notifications.value[payload.deviceId];
+      } else if (payload.capability === 'MediaControls') {
+        playersRefused.value.add(payload.deviceId);
+        delete players.value[payload.deviceId];
       } else {
         notify(`${capabilityLabel(payload.capability)} está desligado no outro dispositivo`, true);
       }
@@ -265,6 +280,10 @@ onMounted(async () => {
     listen<{ deviceId: string; list: PhoneNotifications }>('notifications', ({ payload }) => {
       notifications.value[payload.deviceId] = payload.list;
       notificationsRefused.value.delete(payload.deviceId);
+    }),
+    listen<{ deviceId: string; player: MediaPlayer }>('media', ({ payload }) => {
+      players.value[payload.deviceId] = payload.player;
+      playersRefused.value.delete(payload.deviceId);
     }),
     listen<Transfer>('file-transfer', (e) => transferChanged(e.payload)),
     listen<string>('clipboard-received', ({ payload: id }) => {
@@ -327,6 +346,8 @@ onUnmounted(() => {
         :notifications="notifications[selected!.id] ?? null"
         :notifications-refused="notificationsRefused.has(selected!.id)"
         :now="now"
+        :player="players[selected!.id] ?? null"
+        :player-refused="playersRefused.has(selected!.id)"
         @send-text="sendText"
         @send-files="sendFiles"
         @toggle="toggle"

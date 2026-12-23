@@ -6,7 +6,7 @@ use tokio::sync::broadcast::error::RecvError;
 use syno_protocol::{DeviceInfo, Capability, Message, Conversation, ClipboardItem, FileEntry};
 use uuid::Uuid;
 use std::sync::Arc;
-use crate::{notifications::{self, Notifications}, StatusSnapshot, Statuses};
+use crate::{media::{self, Players}, notifications::{self, Notifications}, StatusSnapshot, Statuses};
 
 pub fn emit_device_paired(app: &AppHandle, device: &DeviceInfo) {
     let _ = app.emit("device-paired", device);
@@ -92,7 +92,7 @@ pub fn emit_device_status(app: &AppHandle, device_id: Uuid, snapshot: &StatusSna
 }
 
 /// Repassa os eventos do núcleo para a interface.
-pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statuses, notifications: Notifications) {
+pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statuses, notifications: Notifications, players: Players) {
     let mut events = core.subscribe();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -107,9 +107,12 @@ pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statu
                             if let Err(e) = notifications::request(&core, device_id).await {
                                 tracing::debug!("notificações não pedidas a {device_id}: {e}");
                             }
+                            if let Err(e) = media::request(&core, device_id).await {
+                                tracing::debug!("mídia não pedida a {device_id}: {e}");
+                            }
                         });
                     }
-                    forward(&app, &statuses, &notifications, event);
+                    forward(&app, &statuses, &notifications, &players, event);
                 }
                 Err(RecvError::Lagged(n)) => tracing::warn!("{n} eventos perdidos"),
                 Err(RecvError::Closed) => break,
@@ -118,7 +121,7 @@ pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statu
     });
 }
 
-fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, event: CoreEvent) {
+fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, players: &Players, event: CoreEvent) {
     match event {
         CoreEvent::Paired { device } => emit_device_paired(app, &device),
         CoreEvent::PairingLocked => {
@@ -128,11 +131,15 @@ fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, 
             let _ = app.emit("device-connected", device_id);
         }
         CoreEvent::Disconnected { device_id } => {
+            players.forget(device_id);
             let _ = app.emit("device-disconnected", device_id);
         }
         CoreEvent::Refused { device_id, capability } => {
             if capability == Capability::Notifications {
                 notifications.forget(device_id);
+            }
+            if capability == Capability::MediaControls {
+                players.forget(device_id);
             }
             emit_capability_changed(app, device_id, capability, false);
         }
@@ -157,6 +164,7 @@ fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, 
                 statuses.lock().unwrap().insert(device_id, snapshot.clone());
                 emit_device_status(app, device_id, &snapshot);
             }
+            Message::MediaState { granted, media } => players.update(app, device_id, granted, media),
             Message::NotificationList { granted, items } => notifications.replace(app, device_id, granted, items),
             Message::NotificationPosted(n) => notifications.post(app, device_id, n),
             Message::NotificationRemoved { id } => notifications.remove(app, device_id, &id),

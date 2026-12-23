@@ -9,12 +9,14 @@ use uuid::Uuid;
 
 mod commands;
 mod events;
+mod media;
 mod notifications;
 mod tray;
 mod window;
 
 use commands::*;
 use events::*;
+use media::Players;
 use notifications::Notifications;
 use tray::*;
 use window::*;
@@ -33,6 +35,7 @@ struct AppState {
     core: Arc<SynoCore>,
     statuses: Statuses,
     notifications: Notifications,
+    players: Players,
 }
 
 /// Passado pela abertura automática: o app começa só na bandeja.
@@ -89,14 +92,20 @@ async fn main() {
             })?;
             let statuses = Statuses::default();
             let notifications = Notifications::default();
-            app.manage(AppState { core: core.clone(), statuses: statuses.clone(), notifications: notifications.clone() });
+            let players = Players::default();
+            app.manage(AppState {
+                core: core.clone(),
+                statuses: statuses.clone(),
+                notifications: notifications.clone(),
+                players: players.clone(),
+            });
             setup_window(app.handle())?;
             setup_tray(app.handle())?;
             // Sem suporte a atalhos globais (ex.: Wayland), o app continua abrindo.
             if let Err(e) = setup_global_shortcuts(app.handle()) {
                 tracing::warn!("atalho global indisponível: {e}");
             }
-            start_event_listener(app.handle().clone(), core, statuses, notifications);
+            start_event_listener(app.handle().clone(), core, statuses, notifications, players);
             if !std::env::args().any(|a| a == HIDDEN_ARG) {
                 if let Some(window) = app.get_webview_window("main") {
                     window.show()?;
@@ -124,6 +133,9 @@ async fn main() {
             request_notifications,
             dismiss_notification,
             act_on_notification,
+            get_media,
+            request_media,
+            control_media,
             get_messages,
             send_message,
             start_screen_mirror,

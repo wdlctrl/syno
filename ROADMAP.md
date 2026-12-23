@@ -3,7 +3,7 @@
 O que já existe, o que vem depois e o que ainda precisa ser decidido.
 Criado em 23/12/2026.
 
-O protocolo prevê 43 recursos e **7 funcionam**: pareamento, texto copiado, envio de arquivos, estado do telefone e notificações (ver, usar as ações e responder). Os outros 36 estão distribuídos nas etapas abaixo. A ordem é uma proposta e pode mudar.
+O protocolo prevê 43 recursos e **8 funcionam**: pareamento, texto copiado, envio de arquivos, estado do telefone, notificações (ver, usar as ações e responder) e controles de mídia. Os outros 35 estão distribuídos nas etapas abaixo. A ordem é uma proposta e pode mudar.
 
 Esforço: **P** pequeno, **M** médio, **G** grande. É uma comparação entre os itens, não um prazo.
 
@@ -39,7 +39,7 @@ Preenche os espaços "em breve" da tela inicial. Notificações e mídia usam a 
 
 - [x] **M** Notificações do telefone no PC, com escolha de quais apps aparecem
 - [x] **P** Dispensar, usar as ações e responder pelo PC
-- [ ] **M** Controles de mídia: o que está tocando, pausar, avançar, volume
+- [x] **M** Controles de mídia: o que está tocando, pausar, avançar, volume
 - [ ] **P** Tocar o telefone para achá-lo
 - [ ] **P** Silêncio e lanterna
 - [ ] **P** Abrir o syno sozinho quando o telefone liga ou o app é atualizado (hoje é preciso abri-lo uma vez)

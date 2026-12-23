@@ -59,7 +59,7 @@ impl Capability {
     pub fn implemented() -> Vec<Self> {
         vec![
             Self::Pairing, Self::ClipboardText, Self::Battery, Self::FileTransfer,
-            Self::Notifications, Self::NotificationReply, Self::NotificationActions,
+            Self::Notifications, Self::NotificationReply, Self::NotificationActions, Self::MediaControls,
         ]
     }
 
@@ -302,13 +302,11 @@ pub enum Message {
     PhoneMicStop,
 
     // Media
-    MediaPlay,
-    MediaPause,
-    MediaNext,
-    MediaPrevious,
-    MediaSeek { position: u64 },
-    MediaVolume { volume: f32 },
-    MediaInfo { title: String, artist: String, album: String, artwork: Option<Vec<u8>>, position: u64, duration: u64 },
+    /// Pede um `MediaState` completo.
+    MediaRequest,
+    /// `granted` é `false` quando falta a permissão do Android; `media` é `None` quando nada toca.
+    MediaState { granted: bool, media: Option<Media> },
+    MediaCommand(MediaCommand),
 
     // System
     /// Pede um `DeviceStatus` na hora, sem esperar a próxima mudança.
@@ -357,6 +355,43 @@ pub struct FileEntry {
     pub modified: DateTime<Utc>,
     pub mime: Option<String>,
     pub permissions: String,
+}
+
+/// O que está tocando (ou pausado) no telefone. Tempos em milissegundos.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Media {
+    /// Nome do app.
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    /// Identifica a capa. A imagem só vem quando muda ou quando o PC pede tudo.
+    pub artwork_id: Option<i64>,
+    /// JPEG pequeno.
+    pub artwork: Option<Vec<u8>>,
+    pub playing: bool,
+    /// No momento do envio.
+    pub position: u64,
+    /// `None` em transmissões ao vivo.
+    pub duration: Option<u64>,
+    pub speed: f32,
+    /// De 0 a 100; `None` quando o volume não pode ser mudado.
+    pub volume: Option<u8>,
+    pub can_next: bool,
+    pub can_previous: bool,
+    pub can_seek: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum MediaCommand {
+    Play,
+    Pause,
+    Next,
+    Previous,
+    /// Em milissegundos.
+    Seek(u64),
+    /// De 0 a 100.
+    Volume(u8),
 }
 
 /// Notificação do telefone, já pronta para mostrar no PC.

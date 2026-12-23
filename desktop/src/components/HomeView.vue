@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import MediaPlayer from './MediaPlayer.vue';
 import NotificationsCard from './NotificationsCard.vue';
 import {
   celsius, memoryGb, storageGb, wifiLabel,
-  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type PhoneNotifications, type TimelineEntry,
+  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer as Player, type PhoneNotifications, type TimelineEntry,
 } from '../api';
 
 const props = defineProps<{
@@ -17,6 +18,8 @@ const props = defineProps<{
   timeline: TimelineEntry[];
   notifications: PhoneNotifications | null;
   notificationsRefused: boolean;
+  player: Player | null;
+  playerRefused: boolean;
   now: number;
 }>();
 
@@ -109,7 +112,15 @@ const controls = [
             </div>
           </div>
         </div>
-        <div class="player"><p class="mono soft">controles de mídia</p><p class="soon">em breve</p></div>
+        <MediaPlayer
+          :device-id="device.id"
+          :online="online"
+          :player="player"
+          :refused="playerRefused"
+          :capability="capabilities.MediaControls"
+          @toggle="(key, enabled) => emit('toggle', key, enabled)"
+          @error="emit('error', $event)"
+        />
       </section>
 
       <div class="shortcuts" role="group" aria-label="Atalhos">
@@ -182,7 +193,6 @@ h1 + p { margin-top: 6px; }
 .bar { height: 3px; margin-bottom: 10px; border-radius: 2px; background: var(--border); }
 .bar div { height: 100%; border-radius: 2px; background: var(--fg); }
 .lines span { display: block; line-height: 1.7; }
-.player { flex: 1 1 260px; min-width: 0; align-self: center; }
 
 .shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px; }
 .shortcut { min-height: 104px; padding: 14px 16px; border-radius: 16px; background: var(--fill); display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; text-align: left; font-weight: 500; }

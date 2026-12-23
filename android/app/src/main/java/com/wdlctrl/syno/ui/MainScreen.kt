@@ -255,15 +255,15 @@ private fun FeatureRow(feature: Feature, onToggle: (Boolean) -> Unit) {
 
 @Composable
 private fun NotificationSettings(state: SynoState, query: String, onOpenAccess: () -> Unit, onMute: (String, Boolean) -> Unit) {
-    SynoCard("notificações no PC") {
+    SynoCard("notificações e mídia no PC") {
         if (!state.notificationAccess) {
-            Text("o Android pede que você dê ao syno o acesso às notificações", style = mono())
+            Text("o Android pede que você dê ao syno o acesso às notificações, que também libera os controles de mídia", style = mono())
             SynoButton("dar acesso", onOpenAccess, accent = true)
             return@SynoCard
         }
         Text("o que estiver desligado aqui não sai do telefone", style = mono())
         val apps = state.notificationApps.filter { it.label.contains(query, ignoreCase = true) }
-        if (apps.isEmpty()) Text("os apps aparecem aqui quando mandarem uma notificação", style = mono())
+        if (apps.isEmpty()) Text("os apps aparecem aqui quando mandarem uma notificação ou tocarem algo", style = mono())
         apps.forEach { app ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(app.label, style = sans(15), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

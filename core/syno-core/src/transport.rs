@@ -572,6 +572,7 @@ pub(crate) fn required_capability(message: &Message) -> Option<Capability> {
         | Message::NotificationList { .. }
         | Message::NotificationPosted(_)
         | Message::NotificationRemoved { .. } => Some(Capability::Notifications),
+        Message::MediaRequest | Message::MediaState { .. } | Message::MediaCommand(_) => Some(Capability::MediaControls),
         Message::NotificationAction { reply: Some(_), .. } => Some(Capability::NotificationReply),
         Message::NotificationAction { reply: None, .. } => Some(Capability::NotificationActions),
         _ => None,

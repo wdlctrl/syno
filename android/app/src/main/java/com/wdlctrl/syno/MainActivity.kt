@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
                     onRemove = { syno.remove(it) },
                     onToggle = { key, enabled ->
                         syno.setFeature(key, enabled)
-                        if (key == "Notifications" && enabled && !state.notificationAccess) openNotificationAccess()
+                        if (key in setOf("Notifications", "MediaControls") && enabled && !state.notificationAccess) openNotificationAccess()
                     },
                     onOpenNotificationAccess = ::openNotificationAccess,
                     onMuteApp = { id, muted -> syno.muteApp(id, muted) },

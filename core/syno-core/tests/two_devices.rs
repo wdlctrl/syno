@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use syno_core::*;
-use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Message, Notification, NotificationAction, Platform};
+use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Media, MediaCommand, Message, Notification, NotificationAction, Platform};
 use tempfile::TempDir;
 use tokio::sync::broadcast::Receiver;
 use tokio::time::timeout;
@@ -539,4 +539,46 @@ async fn notifications_are_mirrored_answered_and_dismissed() {
     pc.deliver(phone_id, act(None), WAIT).await.unwrap();
     phone.toggle_feature(pc_id, Capability::Notifications, false).await.unwrap();
     assert!(pc.deliver(phone_id, act(None), WAIT).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn media_is_shown_and_controlled_only_while_enabled() {
+    let (dp, dc) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (phone, pc) = (device("phone", &dp).await, device("pc", &dc).await);
+    let phone_id = pair(&phone, &pc).await.id;
+    let pc_id = pc.identity().get_identity().await.unwrap().id;
+    let (mut on_phone, mut on_pc) = (phone.subscribe(), pc.subscribe());
+
+    assert!(pc.send_message(phone_id, Message::MediaRequest).await.is_err());
+    pc.toggle_feature(phone_id, Capability::MediaControls, true).await.unwrap();
+    phone.toggle_feature(pc_id, Capability::MediaControls, true).await.unwrap();
+
+    let media = Media {
+        app: "Akoue".into(),
+        title: "Faixa".into(),
+        artist: "Banda".into(),
+        album: "Disco".into(),
+        artwork_id: Some(-7),
+        artwork: Some(vec![0xff, 0xd8]),
+        playing: true,
+        position: 61_000,
+        duration: Some(180_000),
+        speed: 1.0,
+        volume: Some(40),
+        can_next: true,
+        can_previous: false,
+        can_seek: true,
+    };
+    phone.broadcast(Message::MediaState { granted: true, media: Some(media.clone()) }).await;
+    match next_message(&mut on_pc).await {
+        Message::MediaState { granted: true, media: got } => assert_eq!(got, Some(media)),
+        other => panic!("{other:?}"),
+    }
+    for command in [MediaCommand::Pause, MediaCommand::Seek(90_000), MediaCommand::Volume(55)] {
+        pc.deliver(phone_id, Message::MediaCommand(command), WAIT).await.unwrap();
+        assert!(matches!(next_message(&mut on_phone).await, Message::MediaCommand(c) if c == command));
+    }
+
+    phone.toggle_feature(pc_id, Capability::MediaControls, false).await.unwrap();
+    assert!(pc.deliver(phone_id, Message::MediaCommand(MediaCommand::Play), WAIT).await.is_err());
 }

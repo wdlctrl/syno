@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use syno_core::{CoreEvent, FileError, SynoConfig, SynoCore, SynoError, TransferState};
-use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Message, Notification, NotificationAction, Platform};
+use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Media, MediaCommand, Message, Notification, NotificationAction, Platform};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -135,6 +135,35 @@ pub struct PhoneAction {
     pub reply: bool,
 }
 
+/// Os campos são explicados em `syno_protocol::Media`.
+#[derive(uniffi::Record)]
+pub struct PhoneMedia {
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub artwork_id: Option<i64>,
+    pub artwork: Option<Vec<u8>>,
+    pub playing: bool,
+    pub position: u64,
+    pub duration: Option<u64>,
+    pub speed: f32,
+    pub volume: Option<u8>,
+    pub can_next: bool,
+    pub can_previous: bool,
+    pub can_seek: bool,
+}
+
+#[derive(uniffi::Enum)]
+pub enum PlayerCommand {
+    Play,
+    Pause,
+    Next,
+    Previous,
+    Seek { position: u64 },
+    Volume { percent: u8 },
+}
+
 #[derive(uniffi::Enum)]
 pub enum Event {
     Paired { name: String },
@@ -148,6 +177,9 @@ pub enum Event {
     NotificationsRequested,
     NotificationDismissed { id: String },
     NotificationActed { id: String, action_id: String, reply: Option<String> },
+    /// Um PC quer saber o que está tocando; responda com `publish_media`, com a capa.
+    MediaRequested,
+    MediaCommanded { command: PlayerCommand },
 }
 
 /// Chamado em uma thread do Rust.
@@ -290,6 +322,10 @@ impl SynoNode {
         self.broadcast(Message::NotificationList { granted, items }).await
     }
 
+    pub async fn publish_media(&self, granted: bool, media: Option<PhoneMedia>) -> Result<()> {
+        self.broadcast(Message::MediaState { granted, media: media.map(Into::into) }).await
+    }
+
     pub async fn post_notification(&self, item: PhoneNotification) -> Result<()> {
         self.broadcast(Message::NotificationPosted(item.into())).await
     }
@@ -348,6 +384,40 @@ impl SynoNode {
     }
 }
 
+impl From<PhoneMedia> for Media {
+    fn from(m: PhoneMedia) -> Self {
+        Self {
+            app: m.app,
+            title: m.title,
+            artist: m.artist,
+            album: m.album,
+            artwork_id: m.artwork_id,
+            artwork: m.artwork,
+            playing: m.playing,
+            position: m.position,
+            duration: m.duration,
+            speed: m.speed,
+            volume: m.volume,
+            can_next: m.can_next,
+            can_previous: m.can_previous,
+            can_seek: m.can_seek,
+        }
+    }
+}
+
+impl From<MediaCommand> for PlayerCommand {
+    fn from(c: MediaCommand) -> Self {
+        match c {
+            MediaCommand::Play => Self::Play,
+            MediaCommand::Pause => Self::Pause,
+            MediaCommand::Next => Self::Next,
+            MediaCommand::Previous => Self::Previous,
+            MediaCommand::Seek(position) => Self::Seek { position },
+            MediaCommand::Volume(percent) => Self::Volume { percent },
+        }
+    }
+}
+
 impl From<PhoneNotification> for Notification {
     fn from(n: PhoneNotification) -> Self {
         Self {
@@ -392,6 +462,8 @@ fn translate(event: CoreEvent) -> Option<Event> {
         CoreEvent::Message { message, .. } => match *message {
             Message::ClipboardText { content, .. } => Some(Event::TextReceived { text: content }),
             Message::DeviceStatusRequest => Some(Event::StatusRequested),
+            Message::MediaRequest => Some(Event::MediaRequested),
+            Message::MediaCommand(command) => Some(Event::MediaCommanded { command: command.into() }),
             Message::NotificationsRequest => Some(Event::NotificationsRequested),
             Message::NotificationRemoved { id } => Some(Event::NotificationDismissed { id }),
             Message::NotificationAction { id, action_id, reply } => Some(Event::NotificationActed { id, action_id, reply }),

@@ -12,6 +12,7 @@ import com.wdlctrl.syno.ffi.Event
 import com.wdlctrl.syno.ffi.EventListener
 import com.wdlctrl.syno.ffi.Feature
 import com.wdlctrl.syno.ffi.Outcome
+import com.wdlctrl.syno.ffi.PhoneMedia
 import com.wdlctrl.syno.ffi.SynoException
 import com.wdlctrl.syno.ffi.SynoNode
 import com.wdlctrl.syno.ffi.Transfer
@@ -78,12 +79,24 @@ class SynoRepository(private val app: Context) : EventListener {
     /** O que os PCs já sabem; nulo enquanto não houver o que comparar. */
     private var mirrored: Map<String, Mirrored>? = null
 
+    private val mediaSignal = Channel<Unit>(Channel.CONFLATED)
+    private val mediaLock = Mutex()
+    private var sentMedia: PhoneMedia? = null
+    private var sentMediaAccess: Boolean? = null
+
     init {
         launch {
             for (signal in notificationSignal) {
                 // Os apps costumam mexer em várias de uma vez.
                 delay(150)
                 syncNotifications()
+            }
+        }
+        launch {
+            for (signal in mediaSignal) {
+                // Trocar de faixa muda título, capa e posição em sequência.
+                delay(100)
+                publishMedia()
             }
         }
     }
@@ -133,6 +146,7 @@ class SynoRepository(private val app: Context) : EventListener {
         refresh()
         if (key == "Battery" && enabled) publishStatus()
         if (key == "Notifications" && enabled) publishNotifications()
+        if (key == "MediaControls" && enabled) publishMedia(everything = true)
     }
 
     fun remove(id: String) = launch {
@@ -166,6 +180,7 @@ class SynoRepository(private val app: Context) : EventListener {
         choices.setMuted(id, muted)
         refreshNotificationAccess()
         notificationsChanged()
+        mediaChanged()
     }
 
     private fun publishNotifications() = launch { syncNotifications(everything = true) }
@@ -194,6 +209,24 @@ class SynoRepository(private val app: Context) : EventListener {
             // Quem reconectar pede a lista inteira.
             Log.w("syno", "notificações não enviadas", e)
         }
+    }
+
+    // ---- Mídia ----
+
+    fun mediaChanged() {
+        mediaSignal.trySend(Unit)
+    }
+
+    /** A capa só vai junto quando muda ou quando um PC pede tudo. */
+    private suspend fun publishMedia(everything: Boolean = false) = mediaLock.withLock {
+        val now = NotificationListener.current?.media?.read(choices)
+        val before = sentMedia
+        val granted = NotificationListener.isGranted(app)
+        if (!everything && now == null && before == null && granted == sentMediaAccess) return@withLock
+        sentMediaAccess = granted
+        sentMedia = now?.copy(artwork = null)
+        val sameArtwork = !everything && now?.artworkId == before?.artworkId
+        node().publishMedia(granted, if (sameArtwork) now?.copy(artwork = null) else now)
     }
 
     // ---- Pareamento ----
@@ -348,6 +381,11 @@ class SynoRepository(private val app: Context) : EventListener {
                 Event.ConnectionChanged -> refresh()
                 Event.StatusRequested -> publishStatus()
                 Event.NotificationsRequested -> publishNotifications()
+                Event.MediaRequested -> publishMedia(everything = true)
+                is Event.MediaCommanded -> {
+                    NotificationListener.current?.media?.control(choices, event.command)
+                    mediaChanged()
+                }
                 is Event.NotificationDismissed -> NotificationListener.current?.dismiss(event.id)
                 is Event.NotificationActed -> {
                     val done = NotificationListener.current?.act(event.id, event.actionId, event.reply) ?: false

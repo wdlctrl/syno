@@ -47,6 +47,31 @@ export interface PhoneNotification {
   dismissible: boolean;
 }
 
+/** Espelha `Player` do backend. Tempos em milissegundos. */
+export interface MediaPlayer {
+  /** `false` quando falta a permissão no Android. */
+  granted: boolean;
+  media: Media | null;
+}
+
+export interface Media {
+  app: string;
+  title: string;
+  artist: string;
+  album: string;
+  artwork: string | null;
+  playing: boolean;
+  position: number;
+  /** `null` em transmissões ao vivo. */
+  duration: number | null;
+  speed: number;
+  /** De 0 a 100; `null` quando não dá para mudar. */
+  volume: number | null;
+  can_next: boolean;
+  can_previous: boolean;
+  can_seek: boolean;
+}
+
 export interface PairingOffer {
   code: string;
   qr_svg: string;
@@ -163,6 +188,14 @@ export const celsius = (value: number) => `${number.format(value)} °C`;
 export function wifiLabel(dbm: number | null): string {
   if (dbm === null) return 'wi-fi sem leitura';
   return `wi-fi, sinal ${dbm >= -60 ? 'forte' : dbm >= -72 ? 'médio' : 'fraco'}`;
+}
+
+export function trackTime(ms: number): string {
+  const total = Math.floor(ms / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  const seconds = String(total % 60).padStart(2, '0');
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
 }
 
 export function clock(date: string | Date = new Date()): string {

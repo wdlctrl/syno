@@ -1,6 +1,6 @@
 use tauri::{State, AppHandle, Manager};
 use syno_core::SynoCore;
-use syno_protocol::{DeviceInfo, Capability, Message, ClipboardItem, FileEntry, Conversation, MessageAttachment};
+use syno_protocol::{DeviceInfo, Capability, MediaCommand, Message, ClipboardItem, FileEntry, Conversation, MessageAttachment};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
@@ -52,6 +52,7 @@ pub async fn get_paired_devices(state: State<'_, AppState>) -> Result<Vec<Device
 #[tauri::command]
 pub async fn remove_device(state: State<'_, AppState>, device_id: Uuid) -> Result<(), String> {
     state.notifications.forget(device_id);
+    state.players.forget(device_id);
     state.core.remove_device(device_id).await.map_err(|e| e.to_string())
 }
 
@@ -60,6 +61,9 @@ pub async fn toggle_feature(state: State<'_, AppState>, device_id: Uuid, capabil
     state.core.toggle_feature(device_id, capability, enabled).await.map_err(|e| e.to_string())?;
     if capability == Capability::Notifications && !enabled {
         state.notifications.forget(device_id);
+    }
+    if capability == Capability::MediaControls && !enabled {
+        state.players.forget(device_id);
     }
     Ok(())
 }
@@ -152,6 +156,23 @@ pub async fn dismiss_notification(state: State<'_, AppState>, device_id: Uuid, i
 pub async fn act_on_notification(state: State<'_, AppState>, device_id: Uuid, id: String, action_id: String, reply: Option<String>) -> Result<(), String> {
     let message = Message::NotificationAction { id, action_id, reply };
     state.core.deliver(device_id, message, DELIVERY_TIMEOUT).await.map_err(|e| e.to_string())
+}
+
+/// O que está tocando, se o telefone já disse.
+#[tauri::command]
+pub async fn get_media(state: State<'_, AppState>, device_id: Uuid) -> Result<Option<serde_json::Value>, String> {
+    Ok(state.players.get(device_id))
+}
+
+/// A resposta chega no evento `media`.
+#[tauri::command]
+pub async fn request_media(state: State<'_, AppState>, device_id: Uuid) -> Result<(), String> {
+    crate::media::request(&state.core, device_id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn control_media(state: State<'_, AppState>, device_id: Uuid, command: MediaCommand) -> Result<(), String> {
+    state.core.deliver(device_id, Message::MediaCommand(command), DELIVERY_TIMEOUT).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

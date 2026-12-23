@@ -1,0 +1,221 @@
+//! Dois dispositivos reais no mesmo processo, falando por QUIC.
+
+use std::sync::Arc;
+use std::time::Duration;
+use syno_core::*;
+use syno_protocol::{Capability, DeviceInfo, Message, Platform};
+use tempfile::TempDir;
+use tokio::sync::broadcast::Receiver;
+use tokio::time::timeout;
+
+const WAIT: Duration = Duration::from_secs(10);
+
+async fn device(name: &str, dir: &TempDir) -> Arc<SynoCore> {
+    device_with(name, dir, false).await
+}
+
+async fn device_with(name: &str, dir: &TempDir, enable_mdns: bool) -> Arc<SynoCore> {
+    let core = SynoCore::new(SynoConfig {
+        device_name: name.into(),
+        platform: Platform::Linux,
+        data_dir: dir.path().to_string_lossy().into_owned(),
+        allowed_capabilities: Capability::implemented(),
+        enable_mdns,
+        auto_connect: false,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    core.start().await.unwrap();
+    core
+}
+
+async fn pair(a: &SynoCore, b: &SynoCore) -> DeviceInfo {
+    let offer = a.start_pairing().await.unwrap();
+    let addr = a.transport().local_addr().await.unwrap();
+    b.transport().pair_by_code_at(addr, &offer.code).await.unwrap()
+}
+
+fn text(content: &str) -> Message {
+    Message::ClipboardText { content: content.into(), timestamp: chrono::Utc::now() }
+}
+
+async fn next_text(events: &mut Receiver<CoreEvent>) -> String {
+    timeout(WAIT, async {
+        loop {
+            if let CoreEvent::Message { message, .. } = events.recv().await.unwrap() {
+                if let Message::ClipboardText { content, .. } = *message {
+                    return content;
+                }
+            }
+        }
+    })
+    .await
+    .expect("texto não chegou")
+}
+
+fn wrong(code: &str) -> String {
+    format!("{:06}", (code.parse::<u32>().unwrap() + 1) % 1_000_000)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pairs_by_code_and_exchanges_text_both_ways() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b) = (device("a", &da).await, device("b", &db).await);
+    let (mut ea, mut eb) = (a.subscribe(), b.subscribe());
+
+    let seen_by_b = pair(&a, &b).await;
+    let seen_by_a = a.get_paired_devices().await.unwrap().remove(0);
+    assert_eq!((seen_by_b.name.as_str(), seen_by_a.name.as_str()), ("a", "b"));
+    assert_eq!(seen_by_b.id, a.identity().get_identity().await.unwrap().id);
+
+    b.send_message(seen_by_b.id, text("olá")).await.unwrap();
+    b.confirm_delivery(seen_by_b.id, WAIT).await.unwrap();
+    assert_eq!(next_text(&mut ea).await, "olá");
+
+    a.send_message(seen_by_a.id, text("oi de volta")).await.unwrap();
+    assert_eq!(next_text(&mut eb).await, "oi de volta");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pairs_by_qr() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b) = (device("a", &da).await, device("b", &db).await);
+    let offer = a.start_pairing().await.unwrap();
+    let paired = b.pair_by_qr(offer.ticket.into_bytes()).await.unwrap();
+    assert_eq!(paired.name, "a");
+    assert_eq!(b.connected_devices().await, vec![paired.id]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wrong_code_is_refused_and_attempts_are_limited() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b) = (device("a", &da).await, device("b", &db).await);
+    let offer = a.start_pairing().await.unwrap();
+    let addr = a.transport().local_addr().await.unwrap();
+    let bad = wrong(&offer.code);
+
+    for _ in 0..5 {
+        let e = b.transport().pair_by_code_at(addr.clone(), &bad).await.unwrap_err();
+        assert!(matches!(e, SynoError::Pairing(PairingError::WrongSecret)), "{e}");
+    }
+    // Depois de cinco erros nem o código certo serve.
+    let e = b.transport().pair_by_code_at(addr, &offer.code).await.unwrap_err();
+    assert!(matches!(e, SynoError::Pairing(PairingError::NotPairing)), "{e}");
+    assert!(a.get_paired_devices().await.unwrap().is_empty());
+    assert!(b.get_paired_devices().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn code_works_only_once() {
+    let (da, db, dc) = (TempDir::new().unwrap(), TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b, c) = (device("a", &da).await, device("b", &db).await, device("c", &dc).await);
+    let offer = a.start_pairing().await.unwrap();
+    let addr = a.transport().local_addr().await.unwrap();
+    b.transport().pair_by_code_at(addr.clone(), &offer.code).await.unwrap();
+    let e = c.transport().pair_by_code_at(addr, &offer.code).await.unwrap_err();
+    assert!(matches!(e, SynoError::Pairing(PairingError::NotPairing)), "{e}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stays_paired_after_restart() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b) = (device("a", &da).await, device("b", &db).await);
+    let id = pair(&a, &b).await.id;
+    a.stop().await.unwrap();
+    b.stop().await.unwrap();
+    drop((a, b));
+    // As tarefas em segundo plano soltam o banco logo após o encerramento.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let (a, b) = (device("a", &da).await, device("b", &db).await);
+    let mut ea = a.subscribe();
+    b.transport().remember_addr(a.transport().local_addr().await.unwrap()).await.unwrap();
+    b.connect_device(id).await.unwrap();
+    b.send_message(id, text("voltei")).await.unwrap();
+    assert_eq!(next_text(&mut ea).await, "voltei");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removed_device_is_disconnected_and_refused() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b) = (device("a", &da).await, device("b", &db).await);
+    let a_id = pair(&a, &b).await.id;
+    let b_id = a.get_paired_devices().await.unwrap()[0].id;
+    let mut eb = b.subscribe();
+
+    a.remove_device(b_id).await.unwrap();
+    timeout(WAIT, async {
+        while !matches!(eb.recv().await.unwrap(), CoreEvent::Disconnected { .. }) {}
+    }).await.unwrap();
+    let e = b.connect_device(a_id).await.unwrap_err();
+    assert!(matches!(e, SynoError::NotPaired), "{e}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deliver_connects_and_reports_refusal() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b) = (device("a", &da).await, device("b", &db).await);
+    let a_id = pair(&a, &b).await.id;
+    let b_id = a.get_paired_devices().await.unwrap()[0].id;
+    b.session_manager().close_session(a_id, 0, "teste").await;
+    b.deliver(a_id, text("um"), WAIT).await.unwrap();
+    a.toggle_feature(b_id, Capability::ClipboardText, false).await.unwrap();
+    let e = b.deliver(a_id, text("dois"), WAIT).await.unwrap_err();
+    assert!(matches!(e, SynoError::PermissionDenied(_)), "{e}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn disabled_feature_is_refused_by_receiver() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b) = (device("a", &da).await, device("b", &db).await);
+    let a_id = pair(&a, &b).await.id;
+    let b_id = a.get_paired_devices().await.unwrap()[0].id;
+    a.toggle_feature(b_id, Capability::ClipboardText, false).await.unwrap();
+
+    let (mut ea, mut eb) = (a.subscribe(), b.subscribe());
+    b.send_message(a_id, text("segredo")).await.unwrap();
+    b.confirm_delivery(a_id, WAIT).await.unwrap();
+    assert!(matches!(eb.try_recv(), Ok(CoreEvent::Refused { capability: Capability::ClipboardText, .. })));
+    assert!(ea.try_recv().is_err(), "a mensagem não deveria chegar");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn simultaneous_dials_leave_a_working_session() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b) = (device("a", &da).await, device("b", &db).await);
+    let a_id = pair(&a, &b).await.id;
+    let b_id = a.get_paired_devices().await.unwrap()[0].id;
+    a.transport().remember_addr(b.transport().local_addr().await.unwrap()).await.unwrap();
+
+    for round in 0..5 {
+        a.session_manager().close_session(b_id, 0, "teste").await;
+        b.session_manager().close_session(a_id, 0, "teste").await;
+        let (ra, rb) = tokio::join!(a.connect_device(b_id), b.connect_device(a_id));
+        ra.unwrap();
+        rb.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut ea = a.subscribe();
+        b.send_message(a_id, text("ainda aqui")).await.unwrap_or_else(|e| panic!("rodada {round}: {e}"));
+        assert_eq!(next_text(&mut ea).await, "ainda aqui");
+    }
+}
+
+/// Precisa de uma rede com multicast.
+#[tokio::test(flavor = "multi_thread")]
+async fn finds_device_by_mdns() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b) = (device_with("a", &da, true).await, device_with("b", &db, true).await);
+    let offer = a.start_pairing().await.unwrap();
+    assert_eq!(b.pair_by_code(offer.code).await.unwrap().name, "a");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn private_key_file_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new().unwrap();
+    let _a = device("a", &dir).await;
+    let mode = std::fs::metadata(dir.path().join("syno.redb")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}

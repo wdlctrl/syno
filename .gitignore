@@ -1,0 +1,49 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Desktop
+/desktop/node_modules
+/desktop/dist
+/desktop/src-tauri/target
+/desktop/src-tauri/gen
+/desktop/.vite
+
+# Android
+/android/app/build
+/android/app/release
+/android/app/debug
+/android/.gradle
+/android/build
+/android/local.properties
+/android/*.iml
+/android/app/*.iml
+
+# IDE
+.idea
+.vscode
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+build.log
+
+# Secrets
+*.pem
+*.key
+*.crt
+*.p12
+*.jks
+keystore.properties
+
+# UniFFI generated
+# (gerado dentro de /android/app/build)
+
+# Tauri
+/desktop/src-tauri/.cargo

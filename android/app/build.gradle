@@ -1,0 +1,99 @@
+import org.gradle.process.ExecOperations
+
+import javax.inject.Inject
+
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+// Menos ABIs compilam mais rápido: ./gradlew assembleDebug -Psyno.abis=arm64-v8a
+def abis = (findProperty("syno.abis") ?: "arm64-v8a,x86_64").split(",")
+
+android {
+    namespace = 'com.wdlctrl.syno'
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+
+    defaultConfig {
+        applicationId "com.wdlctrl.syno"
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName "0.1.0"
+        ndk { abiFilters(*abis) }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+/** Compila o núcleo em Rust e gera os bindings Kotlin. */
+abstract class BuildCore extends DefaultTask {
+    @Inject abstract ExecOperations getExec()
+
+    @Internal abstract DirectoryProperty getScriptDir()
+    @Input abstract ListProperty<String> getAbis()
+    @OutputDirectory abstract DirectoryProperty getJniLibs()
+    @OutputDirectory abstract DirectoryProperty getBindings()
+
+    BuildCore() {
+        // Quem sabe se algo mudou é o cargo.
+        outputs.upToDateWhen { false }
+    }
+
+    @TaskAction
+    void run() {
+        exec.exec {
+            it.workingDir = scriptDir.get().asFile
+            it.commandLine(["./build-core.sh", jniLibs.get().asFile.path, bindings.get().asFile.path] + abis.get())
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def task = tasks.register("build${variant.name.capitalize()}Core", BuildCore) {
+            scriptDir = rootDir
+            it.abis = abis.toList()
+        }
+        variant.sources.jniLibs.addGeneratedSourceDirectory(task) { it.jniLibs }
+        variant.sources.kotlin.addGeneratedSourceDirectory(task) { it.bindings }
+    }
+}
+
+dependencies {
+    implementation "androidx.core:core-ktx:1.19.1"
+    implementation "androidx.activity:activity-compose:1.13.0"
+    implementation "androidx.lifecycle:lifecycle-runtime-compose:2.11.1"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
+
+    implementation platform("androidx.compose:compose-bom:2026.12.00")
+    implementation "androidx.compose.ui:ui"
+    implementation "androidx.compose.foundation:foundation"
+    implementation "androidx.compose.material3:material3"
+
+    // Usada pelos bindings do UniFFI
+    implementation "net.java.dev.jna:jna:5.19.1@aar"
+    // Leitor de QR que funciona sem o Google Play Services
+    implementation "com.journeyapps:zxing-android-embedded:4.3.0"
+}

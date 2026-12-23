@@ -1,0 +1,6 @@
+namespace test;
+
+interface Test {
+    String hello(String name);
+    Int32 add(Int32 a, Int32 b);
+};

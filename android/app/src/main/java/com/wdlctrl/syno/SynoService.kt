@@ -1,0 +1,112 @@
+package com.wdlctrl.syno
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.wifi.WifiManager
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+/** Mantém a conexão com o PC enquanto o app está em segundo plano. */
+class SynoService : Service() {
+    private val scope = CoroutineScope(Dispatchers.Main)
+    private var multicast: WifiManager.MulticastLock? = null
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+            syno.networkChanged()
+        }
+
+        override fun onLost(network: Network) {
+            syno.networkChanged()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL, "Conexão com o PC", NotificationManager.IMPORTANCE_LOW)
+        )
+        ServiceCompat.startForeground(
+            this, NOTIFICATION_ID, notification("procurando dispositivos"),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+        )
+
+        // Sem isto o Wi-Fi descarta os pacotes de descoberta.
+        multicast = getSystemService(WifiManager::class.java)
+            .createMulticastLock("syno-mdns")
+            .apply { setReferenceCounted(false); acquire() }
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
+
+        syno.start()
+        scope.launch {
+            syno.state.map { s -> s.devices.filter { it.connected }.map { it.name } }
+                .distinctUntilChanged()
+                .collect { connected ->
+                    val text = if (connected.isEmpty()) "procurando dispositivos" else "conectado a ${connected.joinToString()}"
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
+                }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
+        multicast?.release()
+        syno.stop()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun notification(text: String): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stop = PendingIntent.getService(
+            this, 0, Intent(this, SynoService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_clipboard)
+            .setContentTitle("syno")
+            .setContentText(text)
+            .setContentIntent(open)
+            .addAction(0, "desligar", stop)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        private const val CHANNEL = "connection"
+        private const val NOTIFICATION_ID = 1
+        private const val ACTION_STOP = "com.wdlctrl.syno.STOP"
+
+        fun start(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, SynoService::class.java))
+        }
+    }
+}

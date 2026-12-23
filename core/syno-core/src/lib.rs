@@ -1,0 +1,336 @@
+use syno_protocol::*;
+use thiserror::Error;
+use uuid::Uuid;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::broadcast;
+
+pub mod identity;
+pub mod trust;
+pub mod session;
+pub mod capability;
+pub mod storage;
+pub mod transport;
+pub mod features;
+pub mod pairing;
+mod wire;
+
+pub use identity::*;
+pub use trust::*;
+pub use session::*;
+pub use capability::*;
+pub use storage::*;
+pub use transport::*;
+pub use features::*;
+pub use pairing::{PairingError, PairingOffer};
+pub use iroh::EndpointAddr;
+
+#[derive(Debug, Error)]
+pub enum SynoError {
+    #[error("Identity error: {0}")]
+    Identity(#[from] IdentityError),
+    #[error("Trust error: {0}")]
+    Trust(#[from] TrustError),
+    #[error("Session error: {0}")]
+    Session(#[from] SessionError),
+    #[error("Storage error: {0}")]
+    Storage(#[from] StorageError),
+    #[error("Transport error: {0}")]
+    Transport(String),
+    #[error("Capability error: {0}")]
+    Capability(String),
+    #[error("Feature error: {0}")]
+    Feature(#[from] FeatureError),
+    #[error("Protocol error: {0}")]
+    Protocol(String),
+    #[error("IO error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("Serialization error: {0}")]
+    Serialization(#[from] serde_json::Error),
+    #[error("CBOR error: {0}")]
+    Cbor(#[from] serde_cbor::Error),
+    #[error("Crypto error: {0}")]
+    Crypto(String),
+    #[error(transparent)]
+    Pairing(#[from] PairingError),
+    #[error("Not paired")]
+    NotPaired,
+    #[error("Not connected")]
+    NotConnected,
+    #[error("Capability not supported: {0:?}")]
+    CapabilityNotSupported(Capability),
+    #[error("Permission denied: {0}")]
+    PermissionDenied(String),
+}
+
+pub type Result<T> = std::result::Result<T, SynoError>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SynoConfig {
+    pub device_name: String,
+    pub platform: Platform,
+    pub os_version: String,
+    pub data_dir: String,
+    pub allowed_capabilities: Vec<Capability>,
+    pub enable_mdns: bool,
+    /// Tenta manter uma sessão com cada dispositivo pareado.
+    pub auto_connect: bool,
+}
+
+impl Default for SynoConfig {
+    fn default() -> Self {
+        Self {
+            device_name: hostname::get().unwrap_or_default().to_string_lossy().to_string(),
+            platform: current_platform(),
+            os_version: get_os_version(),
+            data_dir: default_data_dir(),
+            allowed_capabilities: Capability::implemented(),
+            enable_mdns: true,
+            auto_connect: true,
+        }
+    }
+}
+
+fn current_platform() -> Platform {
+    #[cfg(target_os = "windows")]
+    return Platform::Windows;
+    #[cfg(target_os = "linux")]
+    return Platform::Linux;
+    #[cfg(target_os = "macos")]
+    return Platform::MacOS;
+    #[cfg(target_os = "android")]
+    return Platform::Android;
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "android")))]
+    return Platform::Linux;
+}
+
+fn get_os_version() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("VERSION_ID="))
+                    .and_then(|l| l.split('=').nth(1))
+                    .map(|s| s.trim_matches('"').to_string())
+            })
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("sw_vers")
+            .arg("-productVersion")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "10.0".to_string()
+    }
+    // No Android, o app informa a versão em `SynoConfig::os_version`.
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    {
+        "unknown".to_string()
+    }
+}
+
+fn default_data_dir() -> String {
+    dirs::data_dir()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("syno")
+        .to_string_lossy()
+        .to_string()
+}
+
+/// O que acontece no núcleo, para a interface reagir.
+#[derive(Debug, Clone)]
+pub enum CoreEvent {
+    Paired { device: DeviceInfo },
+    /// Códigos errados demais: é preciso gerar outro.
+    PairingLocked,
+    Connected { device_id: Uuid },
+    Disconnected { device_id: Uuid },
+    Message { device_id: Uuid, message: Box<Message> },
+    /// O outro lado descartou a mensagem porque o recurso está desligado lá.
+    Refused { device_id: Uuid, capability: Capability },
+}
+
+pub struct SynoCore {
+    config: SynoConfig,
+    identity: Arc<IdentityManager>,
+    trust_store: Arc<TrustStore>,
+    session_manager: Arc<SessionManager>,
+    capability_matrix: Arc<CapabilityMatrix>,
+    storage: Arc<Storage>,
+    feature_manager: Arc<FeatureManager>,
+    transport: Arc<TransportManager>,
+    events: broadcast::Sender<CoreEvent>,
+}
+
+impl SynoCore {
+    pub async fn new(config: SynoConfig) -> Result<Arc<Self>> {
+        let storage = Arc::new(Storage::new(&config.data_dir).await?);
+        let identity = Arc::new(IdentityManager::new(storage.clone()).await?);
+        let trust_store = Arc::new(TrustStore::new(storage.clone()).await?);
+        let capability_matrix = Arc::new(CapabilityMatrix::new());
+        let feature_manager = Arc::new(FeatureManager::new(storage.clone(), capability_matrix.clone(), trust_store.clone()).await?);
+        let (events, _) = broadcast::channel(256);
+        let session_manager = Arc::new(SessionManager::new(events.clone()));
+
+        capability_matrix.set_local_capabilities(config.allowed_capabilities.clone()).await;
+        for device in trust_store.get_all_devices().await? {
+            capability_matrix.set_remote_capabilities(device.id, device.capabilities).await;
+            feature_manager.sync_features(device.id).await?;
+        }
+
+        let transport = Arc::new(TransportManager::new(
+            config.clone(),
+            identity.clone(),
+            trust_store.clone(),
+            session_manager.clone(),
+            capability_matrix.clone(),
+            feature_manager.clone(),
+            events.clone(),
+        ));
+
+        let core = Arc::new(Self {
+            config,
+            identity,
+            trust_store,
+            session_manager,
+            capability_matrix,
+            storage,
+            feature_manager,
+            transport,
+            events,
+        });
+
+        Ok(core)
+    }
+
+    pub async fn start(&self) -> Result<()> {
+        self.transport.start().await?;
+        Ok(())
+    }
+
+    pub async fn stop(&self) -> Result<()> {
+        self.transport.stop().await?;
+        Ok(())
+    }
+
+    pub fn identity(&self) -> &IdentityManager {
+        &self.identity
+    }
+
+    pub fn trust_store(&self) -> &TrustStore {
+        &self.trust_store
+    }
+
+    pub fn session_manager(&self) -> &SessionManager {
+        &self.session_manager
+    }
+
+    pub fn capability_matrix(&self) -> &CapabilityMatrix {
+        &self.capability_matrix
+    }
+
+    pub fn feature_manager(&self) -> &FeatureManager {
+        &self.feature_manager
+    }
+
+    pub fn transport(&self) -> &Arc<TransportManager> {
+        &self.transport
+    }
+
+    pub fn config(&self) -> &SynoConfig {
+        &self.config
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<CoreEvent> {
+        self.events.subscribe()
+    }
+
+    /// Passa a aguardar pareamento e devolve o código e o conteúdo do QR.
+    pub async fn start_pairing(&self) -> Result<PairingOffer> {
+        self.transport.start_pairing().await
+    }
+
+    pub async fn cancel_pairing(&self) {
+        self.transport.cancel_pairing().await
+    }
+
+    pub async fn pair_by_qr(&self, qr_data: Vec<u8>) -> Result<DeviceInfo> {
+        let text = String::from_utf8(qr_data).map_err(|_| PairingError::InvalidFormat)?;
+        self.transport.pair_by_ticket(&text).await
+    }
+
+    pub async fn pair_by_code(&self, code: String) -> Result<DeviceInfo> {
+        self.transport.pair_by_code(&code).await
+    }
+
+    pub async fn connect_device(&self, device_id: Uuid) -> Result<()> {
+        self.transport.connect_device(device_id).await
+    }
+
+    pub async fn connected_devices(&self) -> Vec<Uuid> {
+        self.session_manager.connected_devices().await
+    }
+
+    pub async fn get_paired_devices(&self) -> Result<Vec<DeviceInfo>> {
+        self.trust_store.get_all_devices().await.map_err(SynoError::from)
+    }
+
+    pub async fn remove_device(&self, device_id: Uuid) -> Result<()> {
+        self.trust_store.remove_device(device_id).await.map_err(SynoError::from)?;
+        self.feature_manager.clear_device(device_id).await?;
+        self.session_manager.close_session(device_id, CLOSE_NOT_PAIRED, "not paired").await;
+        Ok(())
+    }
+
+    pub async fn toggle_feature(&self, device_id: Uuid, capability: Capability, enabled: bool) -> Result<()> {
+        self.feature_manager.set_feature(device_id, capability, enabled).await.map_err(SynoError::from)
+    }
+
+    pub async fn send_message(&self, device_id: Uuid, message: Message) -> Result<()> {
+        let capability = transport::required_capability(&message)
+            .ok_or_else(|| SynoError::Protocol("recurso ainda não implementado".into()))?;
+        if !self.transport.is_active(device_id, capability).await {
+            return Err(SynoError::PermissionDenied(format!("{capability:?} está desligado para este dispositivo")));
+        }
+        let session = self.session_manager.get_session(device_id).await
+            .ok_or(SynoError::NotConnected)?;
+        session.send(message).await
+    }
+
+    /// Conecta se preciso, envia e só retorna quando o outro lado recebeu.
+    pub async fn deliver(&self, device_id: Uuid, message: Message, timeout: Duration) -> Result<()> {
+        self.connect_device(device_id).await?;
+        let mut events = self.subscribe();
+        self.send_message(device_id, message).await?;
+        self.confirm_delivery(device_id, timeout).await?;
+        while let Ok(event) = events.try_recv() {
+            if matches!(event, CoreEvent::Refused { device_id: from, .. } if from == device_id) {
+                return Err(SynoError::PermissionDenied("o recurso está desligado no outro dispositivo".into()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Avisa que o Wi-Fi mudou; no Android o sistema não deixa detectar sozinho.
+    pub async fn network_changed(&self) {
+        self.transport.network_changed().await
+    }
+
+    /// Espera o outro lado processar o que já foi enviado.
+    pub async fn confirm_delivery(&self, device_id: Uuid, timeout: Duration) -> Result<()> {
+        let session = self.session_manager.get_session(device_id).await
+            .ok_or(SynoError::NotConnected)?;
+        session.confirm(timeout).await
+    }
+}

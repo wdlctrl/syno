@@ -1,0 +1,73 @@
+package com.wdlctrl.syno
+
+import android.Manifest
+import android.content.ClipboardManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import com.wdlctrl.syno.ui.MainScreen
+import com.wdlctrl.syno.ui.SynoTheme
+
+class MainActivity : ComponentActivity() {
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    private val scanQr = registerForActivityResult(ScanContract()) { result ->
+        result.contents?.let { syno.pair(it) }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val transparent = android.graphics.Color.TRANSPARENT
+        enableEdgeToEdge(SystemBarStyle.dark(transparent), SystemBarStyle.dark(transparent))
+        if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33) {
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        setContent {
+            val state by syno.state.collectAsStateWithLifecycle()
+            SynoTheme {
+                MainScreen(
+                    state = state,
+                    notices = syno.notices,
+                    onSelect = { syno.select(it) },
+                    onRemove = { syno.remove(it) },
+                    onToggle = { key, enabled -> syno.setFeature(key, enabled) },
+                    onSendClipboard = ::sendClipboard,
+                    onOpenPairing = { syno.openPairing() },
+                    onClosePairing = { syno.closePairing() },
+                    onPair = { syno.pair(it) },
+                    onScanQr = ::openScanner,
+                )
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        SynoService.start(this)
+    }
+
+    /** O Android só deixa ler o clipboard com o app em primeiro plano. */
+    private fun sendClipboard() {
+        val clip = getSystemService(ClipboardManager::class.java).primaryClip
+        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        if (text.isNullOrEmpty()) syno.notify("clipboard vazio") else syno.sendText(text)
+    }
+
+    private fun openScanner() {
+        scanQr.launch(
+            ScanOptions()
+                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                .setPrompt("aponte para o QR code no computador")
+                .setBeepEnabled(false)
+                .setOrientationLocked(false)
+        )
+    }
+}

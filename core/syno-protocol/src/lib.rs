@@ -1,0 +1,543 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use uuid::Uuid;
+use chrono::{DateTime, Utc};
+
+pub const PROTOCOL_VERSION: u16 = 1;
+pub const MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum Capability {
+    Pairing = 0,
+    ClipboardText = 1,
+    ClipboardImage = 2,
+    ClipboardHistory = 3,
+    FileTransfer = 4,
+    FileManager = 5,
+    SyncedFolders = 6,
+    Notifications = 7,
+    NotificationReply = 8,
+    NotificationActions = 9,
+    Calls = 10,
+    CallHistory = 11,
+    Messages = 12,
+    MessagesSend = 13,
+    MessagesMms = 14,
+    ScreenMirroring = 15,
+    ScreenRecording = 16,
+    PhoneApps = 17,
+    KeyboardInput = 18,
+    TouchInput = 19,
+    PhoneControls = 20,
+    Touchpad = 21,
+    AirMouse = 22,
+    Keyboard = 23,
+    VoiceTyping = 24,
+    PresentationRemote = 25,
+    Deck = 26,
+    PcFileBrowser = 27,
+    PcLock = 28,
+    PcSleep = 29,
+    PcWake = 30,
+    Webcam = 31,
+    PhotoScan = 32,
+    PhoneSpeaker = 33,
+    PhoneMic = 34,
+    PcAudioToPhone = 35,
+    MediaControls = 36,
+    Battery = 37,
+    FindDevice = 38,
+    Timeline = 39,
+    CommandPalette = 40,
+    Shelf = 41,
+    ConnectionDoctor = 42,
+}
+
+impl Capability {
+    /// Recursos que já funcionam de ponta a ponta. Só estes são anunciados.
+    pub fn implemented() -> Vec<Self> {
+        vec![Self::Pairing, Self::ClipboardText]
+    }
+
+    pub fn all() -> Vec<Capability> {
+        (0..=42).filter_map(|i| {
+            match i {
+                0 => Some(Capability::Pairing),
+                1 => Some(Capability::ClipboardText),
+                2 => Some(Capability::ClipboardImage),
+                3 => Some(Capability::ClipboardHistory),
+                4 => Some(Capability::FileTransfer),
+                5 => Some(Capability::FileManager),
+                6 => Some(Capability::SyncedFolders),
+                7 => Some(Capability::Notifications),
+                8 => Some(Capability::NotificationReply),
+                9 => Some(Capability::NotificationActions),
+                10 => Some(Capability::Calls),
+                11 => Some(Capability::CallHistory),
+                12 => Some(Capability::Messages),
+                13 => Some(Capability::MessagesSend),
+                14 => Some(Capability::MessagesMms),
+                15 => Some(Capability::ScreenMirroring),
+                16 => Some(Capability::ScreenRecording),
+                17 => Some(Capability::PhoneApps),
+                18 => Some(Capability::KeyboardInput),
+                19 => Some(Capability::TouchInput),
+                20 => Some(Capability::PhoneControls),
+                21 => Some(Capability::Touchpad),
+                22 => Some(Capability::AirMouse),
+                23 => Some(Capability::Keyboard),
+                24 => Some(Capability::VoiceTyping),
+                25 => Some(Capability::PresentationRemote),
+                26 => Some(Capability::Deck),
+                27 => Some(Capability::PcFileBrowser),
+                28 => Some(Capability::PcLock),
+                29 => Some(Capability::PcSleep),
+                30 => Some(Capability::PcWake),
+                31 => Some(Capability::Webcam),
+                32 => Some(Capability::PhotoScan),
+                33 => Some(Capability::PhoneSpeaker),
+                34 => Some(Capability::PhoneMic),
+                35 => Some(Capability::PcAudioToPhone),
+                36 => Some(Capability::MediaControls),
+                37 => Some(Capability::Battery),
+                38 => Some(Capability::FindDevice),
+                39 => Some(Capability::Timeline),
+                40 => Some(Capability::CommandPalette),
+                41 => Some(Capability::Shelf),
+                42 => Some(Capability::ConnectionDoctor),
+                _ => None,
+            }
+        }).collect()
+    }
+
+    pub fn requires_elevated(&self) -> bool {
+        matches!(
+            self,
+            Capability::PhoneApps
+                | Capability::TouchInput
+                | Capability::KeyboardInput
+                | Capability::ClipboardHistory
+                | Capability::ScreenRecording
+                | Capability::PhoneMic
+                | Capability::PcLock
+                | Capability::PcSleep
+        )
+    }
+
+    pub fn requires_adb(&self) -> bool {
+        matches!(
+            self,
+            Capability::PhoneApps
+                | Capability::TouchInput
+                | Capability::KeyboardInput
+                | Capability::ScreenRecording
+        )
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub id: Uuid,
+    pub name: String,
+    pub platform: Platform,
+    pub os_version: String,
+    pub app_version: String,
+    pub capabilities: Vec<Capability>,
+    pub public_key: Vec<u8>,
+    pub added_at: DateTime<Utc>,
+    pub last_seen: DateTime<Utc>,
+    pub is_trusted: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum Platform {
+    Windows = 0,
+    Linux = 1,
+    MacOS = 2,
+    Android = 3,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairingRequest {
+    pub device_info: DeviceInfo,
+    pub pairing_code: Option<String>,
+    pub qr_data: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairingResponse {
+    pub accepted: bool,
+    pub device_info: Option<DeviceInfo>,
+    pub session_key: Option<Vec<u8>>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data")]
+pub enum Message {
+    // Pairing
+    PairingRequest(PairingRequest),
+    PairingResponse(PairingResponse),
+    PairingComplete { device_id: Uuid },
+    PairingRejected { reason: String },
+
+    // Session
+    Hello { version: u16, capabilities: Vec<Capability> },
+    HelloAck { version: u16, capabilities: Vec<Capability>, session_id: Uuid },
+    Ping,
+    Pong,
+    Goodbye { reason: String },
+
+    // Clipboard
+    ClipboardText { content: String, timestamp: DateTime<Utc> },
+    ClipboardImage { data: Vec<u8>, mime: String, timestamp: DateTime<Utc> },
+    ClipboardHistoryRequest { limit: usize },
+    ClipboardHistoryResponse { items: Vec<ClipboardItem> },
+
+    // Files
+    FileTransferStart { transfer_id: Uuid, name: String, size: u64, mime: String },
+    FileTransferChunk { transfer_id: Uuid, offset: u64, data: Vec<u8> },
+    FileTransferEnd { transfer_id: Uuid, sha256: Vec<u8> },
+    FileTransferCancel { transfer_id: Uuid },
+    FileTransferPause { transfer_id: Uuid },
+    FileTransferResume { transfer_id: Uuid },
+    FileListRequest { path: String, recursive: bool },
+    FileListResponse { entries: Vec<FileEntry> },
+    FileDownloadRequest { path: String },
+    FileDeleteRequest { paths: Vec<String> },
+    FileMkdirRequest { path: String },
+    FileMoveRequest { from: Vec<String>, to: String },
+
+    // Notifications
+    NotificationPosted(Notification),
+    NotificationRemoved { id: String },
+    NotificationAction { id: String, action_id: String, reply: Option<String> },
+
+    // Calls
+    CallIncoming { call_id: Uuid, number: String, name: Option<String>, photo: Option<Vec<u8>> },
+    CallStateChanged { call_id: Uuid, state: CallState },
+    CallDial { number: String },
+    CallHangup { call_id: Uuid },
+
+    // Messages
+    MessageListRequest { limit: usize, offset: usize },
+    MessageListResponse { conversations: Vec<Conversation> },
+    MessageSend { conversation_id: String, content: String, attachments: Vec<MessageAttachment> },
+    MessageReceived(Box<Message>),
+
+    // Screen
+    ScreenMirrorStart { quality: MirrorQuality },
+    ScreenMirrorStop,
+    ScreenFrame { data: Vec<u8>, width: u32, height: u32, timestamp: u64 },
+    ScreenTouch { x: f32, y: f32, action: TouchAction },
+    ScreenKey { key: String, action: KeyAction },
+
+    // Phone Apps
+    AppListRequest,
+    AppListResponse { apps: Vec<AppInfo> },
+    AppLaunch { package_name: String },
+    AppWindowCreate { window_id: Uuid, package_name: String },
+    AppWindowDestroy { window_id: Uuid },
+    AppWindowFrame { window_id: Uuid, data: Vec<u8> },
+    AppWindowTouch { window_id: Uuid, x: f32, y: f32, action: TouchAction },
+    AppWindowKey { window_id: Uuid, key: String, action: KeyAction },
+
+    // PC Remote
+    TouchpadMove { dx: f32, dy: f32 },
+    TouchpadClick { button: MouseButton, action: ClickAction },
+    TouchpadScroll { dx: f32, dy: f32 },
+    AirMouseMove { x: f32, y: f32 },
+    AirMouseClick { action: ClickAction },
+    KeyboardInput { text: String },
+    KeyboardKey { key: String, action: KeyAction, modifiers: Vec<String> },
+    VoiceTypingStart { language: String },
+    VoiceTypingStop,
+    VoiceTypingResult { text: String },
+    PresentationRemote { action: PresentationAction },
+    DeckButtonPress { button_id: String },
+    PcLock,
+    PcSleep,
+    PcWake { mac: String },
+    PcFileListRequest { path: String },
+    PcFileListResponse { entries: Vec<FileEntry> },
+    PcFileDownloadRequest { path: String },
+
+    // Camera
+    WebcamStart { width: u32, height: u32, fps: u32 },
+    WebcamStop,
+    WebcamFrame { data: Vec<u8>, timestamp: u64 },
+    PhotoCapture,
+    DocumentScan,
+
+    // Audio
+    AudioStreamStart { format: AudioFormat },
+    AudioStreamStop,
+    AudioChunk { data: Vec<u8>, timestamp: u64 },
+    PhoneSpeakerStart,
+    PhoneSpeakerStop,
+    PhoneMicStart { format: AudioFormat },
+    PhoneMicStop,
+
+    // Media
+    MediaPlay,
+    MediaPause,
+    MediaNext,
+    MediaPrevious,
+    MediaSeek { position: u64 },
+    MediaVolume { volume: f32 },
+    MediaInfo { title: String, artist: String, album: String, artwork: Option<Vec<u8>>, position: u64, duration: u64 },
+
+    // System
+    BatteryInfo { level: u8, charging: bool, saver: bool },
+    FindDeviceRing,
+    FindDeviceStop,
+
+    // Timeline
+    TimelineRequest { limit: usize, offset: usize },
+    TimelineResponse { events: Vec<TimelineEvent> },
+
+    // Settings
+    FeatureToggle { capability: Capability, enabled: bool },
+    FeatureToggleAck { capability: Capability, enabled: bool },
+    SettingsRequest,
+    SettingsResponse { settings: HashMap<String, serde_json::Value> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardItem {
+    pub id: Uuid,
+    pub content_type: ClipboardContentType,
+    pub text: Option<String>,
+    pub image_data: Option<Vec<u8>>,
+    pub image_mime: Option<String>,
+    pub timestamp: DateTime<Utc>,
+    pub source_device: Uuid,
+    #[serde(default)]
+    pub is_password: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum ClipboardContentType {
+    Text = 0,
+    Image = 1,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: DateTime<Utc>,
+    pub mime: Option<String>,
+    pub permissions: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Notification {
+    pub id: String,
+    pub package: String,
+    pub title: String,
+    pub text: String,
+    pub subtext: Option<String>,
+    pub large_icon: Option<Vec<u8>>,
+    pub small_icon: Option<Vec<u8>>,
+    pub actions: Vec<NotificationAction>,
+    pub category: String,
+    pub timestamp: DateTime<Utc>,
+    pub ongoing: bool,
+    pub color: Option<u32>,
+    pub people: Vec<String>,
+    pub shortcut_id: Option<String>,
+    pub group_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotificationAction {
+    pub id: String,
+    pub title: String,
+    pub icon: Option<Vec<u8>>,
+    pub allow_generated_replies: bool,
+    pub semantic_action: Option<SemanticAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum SemanticAction {
+    None = 0,
+    Reply = 1,
+    MarkAsRead = 2,
+    Delete = 3,
+    Archive = 4,
+    Call = 5,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum CallState {
+    Incoming = 0,
+    Ringing = 1,
+    Active = 2,
+    Held = 3,
+    Ended = 4,
+    Missed = 5,
+    Declined = 6,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Conversation {
+    pub id: String,
+    pub name: String,
+    pub participants: Vec<String>,
+    pub last_message: Option<MessagePreview>,
+    pub unread_count: u32,
+    pub timestamp: DateTime<Utc>,
+    pub avatar: Option<Vec<u8>>,
+    pub is_group: bool,
+    pub platform: MessagePlatform,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessagePreview {
+    pub content: String,
+    pub sender: String,
+    pub timestamp: DateTime<Utc>,
+    pub attachment_type: Option<AttachmentType>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum MessagePlatform {
+    Sms = 0,
+    Mms = 1,
+    Rcs = 2,
+    WhatsApp = 3,
+    Telegram = 4,
+    Signal = 5,
+    Other = 255,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageAttachment {
+    pub id: Uuid,
+    pub mime: String,
+    pub size: u64,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum AttachmentType {
+    Image = 0,
+    Video = 1,
+    Audio = 2,
+    Document = 3,
+    Contact = 4,
+    Location = 5,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum MirrorQuality {
+    Low = 0,
+    Medium = 1,
+    High = 2,
+    Ultra = 3,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum TouchAction {
+    Down = 0,
+    Move = 1,
+    Up = 2,
+    Cancel = 3,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum KeyAction {
+    Down = 0,
+    Up = 1,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppInfo {
+    pub package_name: String,
+    pub name: String,
+    pub icon: Option<Vec<u8>>,
+    pub supports_windowing: bool,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum MouseButton {
+    Left = 0,
+    Right = 1,
+    Middle = 2,
+    Back = 3,
+    Forward = 4,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum ClickAction {
+    Down = 0,
+    Up = 1,
+    Click = 2,
+    DoubleClick = 3,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum PresentationAction {
+    Next = 0,
+    Previous = 1,
+    First = 2,
+    Last = 3,
+    BlackScreen = 4,
+    WhiteScreen = 5,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum AudioFormat {
+    Opus48kHz = 0,
+    Opus48kHzStereo = 1,
+    Pcm48kHz = 2,
+    Pcm48kHzStereo = 3,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TimelineEvent {
+    pub id: Uuid,
+    pub event_type: TimelineEventType,
+    pub device_id: Uuid,
+    pub timestamp: DateTime<Utc>,
+    pub title: String,
+    pub description: String,
+    pub metadata: HashMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum TimelineEventType {
+    FileReceived = 0,
+    FileSent = 1,
+    ClipboardText = 2,
+    ClipboardImage = 3,
+    NotificationReceived = 4,
+    CallReceived = 5,
+    CallMade = 6,
+    MessageReceived = 7,
+    MessageSent = 8,
+    ScreenMirrorSession = 9,
+    AppSession = 10,
+    Pairing = 11,
+    SyncFolder = 12,
+    PhotoBackup = 13,
+}

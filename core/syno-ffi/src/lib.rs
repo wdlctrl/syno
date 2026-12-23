@@ -1,0 +1,255 @@
+//! Ponte entre o núcleo e o app Android, gerada com UniFFI.
+
+use std::future::Future;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use syno_core::{CoreEvent, SynoConfig, SynoCore, SynoError};
+use syno_protocol::{Capability, DeviceInfo, Message, Platform};
+use tokio::runtime::Runtime;
+use tokio::sync::broadcast::error::RecvError;
+use uuid::Uuid;
+
+uniffi::setup_scaffolding!();
+
+#[cfg(target_os = "android")]
+mod android;
+
+const DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn runtime() -> &'static Runtime {
+    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime do tokio")
+    })
+}
+
+/// A mensagem já vem pronta para mostrar ao usuário.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum SynoException {
+    #[error("{0}")]
+    Failed(String),
+}
+
+impl From<SynoError> for SynoException {
+    fn from(e: SynoError) -> Self {
+        tracing::debug!("{e}");
+        Self::Failed(match e {
+            SynoError::Pairing(e) => e.to_string(),
+            SynoError::NotPaired => "o outro dispositivo desfez o pareamento".into(),
+            SynoError::NotConnected | SynoError::Transport(_) | SynoError::Session(_) => {
+                "não foi possível falar com o outro dispositivo".into()
+            }
+            SynoError::PermissionDenied(reason) => reason,
+            SynoError::Feature(_) => "recurso não disponível nos dois dispositivos".into(),
+            e => e.to_string(),
+        })
+    }
+}
+
+type Result<T> = std::result::Result<T, SynoException>;
+
+#[derive(uniffi::Record)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub os_version: String,
+    pub app_version: String,
+    pub connected: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct Feature {
+    pub key: String,
+    pub enabled: bool,
+    pub available: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct PairingOffer {
+    pub code: String,
+    pub expires_in_secs: u64,
+}
+
+#[derive(uniffi::Enum)]
+pub enum Event {
+    Paired { name: String },
+    PairingLocked,
+    ConnectionChanged,
+    TextReceived { text: String },
+}
+
+/// Chamado em uma thread do Rust.
+#[uniffi::export(callback_interface)]
+pub trait EventListener: Send + Sync {
+    fn on_event(&self, event: Event);
+}
+
+#[derive(uniffi::Object)]
+pub struct SynoNode {
+    core: Arc<SynoCore>,
+}
+
+#[uniffi::export]
+impl SynoNode {
+    #[uniffi::constructor]
+    pub fn open(data_dir: String, device_name: String, os_version: String, listener: Box<dyn EventListener>) -> Result<Arc<Self>> {
+        let config = SynoConfig {
+            device_name,
+            platform: Platform::Android,
+            os_version,
+            data_dir,
+            allowed_capabilities: Capability::implemented(),
+            enable_mdns: true,
+            auto_connect: true,
+        };
+        let core = runtime().block_on(SynoCore::new(config))?;
+        let mut events = core.subscribe();
+        runtime().spawn(async move {
+            loop {
+                let event = match events.recv().await {
+                    Ok(event) => event,
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => break,
+                };
+                if let Some(event) = translate(event) {
+                    listener.on_event(event);
+                }
+            }
+        });
+        Ok(Arc::new(Self { core }))
+    }
+
+    pub async fn start(&self) -> Result<()> {
+        self.run(|core| async move { core.start().await }).await
+    }
+
+    pub async fn stop(&self) -> Result<()> {
+        self.run(|core| async move { core.stop().await }).await
+    }
+
+    pub async fn network_changed(&self) -> Result<()> {
+        self.run(|core| async move { core.network_changed().await; Ok(()) }).await
+    }
+
+    pub async fn devices(&self) -> Result<Vec<Device>> {
+        self.run(|core| async move {
+            let connected = core.connected_devices().await;
+            let mut devices: Vec<_> = core.get_paired_devices().await?.into_iter()
+                .map(|d| Device::new(connected.contains(&d.id), d))
+                .collect();
+            devices.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.cmp(&b.name)));
+            Ok(devices)
+        }).await
+    }
+
+    pub async fn features(&self, device_id: String) -> Result<Vec<Feature>> {
+        let id = parse_id(&device_id)?;
+        self.run(move |core| async move {
+            let mut features = Vec::new();
+            for capability in Capability::all().into_iter().filter(|c| *c != Capability::Pairing) {
+                let status = core.feature_manager().get_feature_status(id, capability).await;
+                features.push(Feature {
+                    key: format!("{capability:?}"),
+                    enabled: status.enabled,
+                    available: status.is_available(),
+                });
+            }
+            features.sort_by_key(|f| !f.available);
+            Ok(features)
+        }).await
+    }
+
+    pub async fn set_feature(&self, device_id: String, key: String, enabled: bool) -> Result<()> {
+        let id = parse_id(&device_id)?;
+        let capability: Capability = serde_json::from_value(key.into())
+            .map_err(|_| SynoException::Failed("recurso desconhecido".into()))?;
+        self.run(move |core| async move { core.toggle_feature(id, capability, enabled).await }).await
+    }
+
+    pub async fn remove_device(&self, device_id: String) -> Result<()> {
+        let id = parse_id(&device_id)?;
+        self.run(move |core| async move { core.remove_device(id).await }).await
+    }
+
+    pub async fn start_pairing(&self) -> Result<PairingOffer> {
+        self.run(|core| async move {
+            let offer = core.start_pairing().await?;
+            Ok(PairingOffer { code: offer.code, expires_in_secs: offer.expires_in_secs })
+        }).await
+    }
+
+    pub async fn cancel_pairing(&self) -> Result<()> {
+        self.run(|core| async move { core.cancel_pairing().await; Ok(()) }).await
+    }
+
+    /// Aceita o código de 6 dígitos ou o conteúdo do QR. Devolve o nome do outro dispositivo.
+    pub async fn pair(&self, secret: String) -> Result<String> {
+        self.run(move |core| async move {
+            let device = if secret.trim().starts_with("syno1:") {
+                core.pair_by_qr(secret.into_bytes()).await?
+            } else {
+                core.pair_by_code(secret).await?
+            };
+            Ok(device.name)
+        }).await
+    }
+
+    /// Só retorna quando o outro lado recebeu.
+    pub async fn send_text(&self, device_id: String, text: String) -> Result<()> {
+        let id = parse_id(&device_id)?;
+        self.run(move |core| async move {
+            let message = Message::ClipboardText { content: text, timestamp: chrono::Utc::now() };
+            core.deliver(id, message, DELIVERY_TIMEOUT).await
+        }).await
+    }
+}
+
+impl SynoNode {
+    /// Roda no nosso runtime: quem chama é uma corrotina, fora do tokio.
+    async fn run<T, F>(&self, task: impl FnOnce(Arc<SynoCore>) -> F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: Future<Output = syno_core::Result<T>> + Send + 'static,
+    {
+        runtime().spawn(task(self.core.clone())).await
+            .map_err(|e| SynoException::Failed(format!("erro interno: {e}")))?
+            .map_err(Into::into)
+    }
+}
+
+impl Device {
+    fn new(connected: bool, d: DeviceInfo) -> Self {
+        Self {
+            id: d.id.to_string(),
+            name: d.name,
+            platform: format!("{:?}", d.platform),
+            os_version: d.os_version,
+            app_version: d.app_version,
+            connected,
+        }
+    }
+}
+
+fn parse_id(id: &str) -> Result<Uuid> {
+    id.parse().map_err(|_| SynoException::Failed("dispositivo inválido".into()))
+}
+
+fn translate(event: CoreEvent) -> Option<Event> {
+    match event {
+        CoreEvent::Paired { device } => Some(Event::Paired { name: device.name }),
+        CoreEvent::PairingLocked => Some(Event::PairingLocked),
+        CoreEvent::Connected { .. } | CoreEvent::Disconnected { .. } => Some(Event::ConnectionChanged),
+        CoreEvent::Message { message, .. } => match *message {
+            Message::ClipboardText { content, .. } => Some(Event::TextReceived { text: content }),
+            _ => None,
+        },
+        // `send_text` já devolve esse caso como erro.
+        CoreEvent::Refused { .. } => None,
+    }
+}

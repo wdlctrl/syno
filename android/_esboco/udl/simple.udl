@@ -1,0 +1,6 @@
+namespace test;
+
+type Test {
+    method hello(name: Utf8) -> Utf8;
+    method add(a: Int32, b: Int32) -> Int32;
+};

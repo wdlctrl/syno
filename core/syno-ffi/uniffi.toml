@@ -1,0 +1,4 @@
+[bindings.kotlin]
+package_name = "com.wdlctrl.syno.ffi"
+cdylib_name = "syno_ffi"
+android = true

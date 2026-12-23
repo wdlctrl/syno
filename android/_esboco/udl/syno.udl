@@ -1,0 +1,111 @@
+namespace syno;
+
+interface SynoCore {
+    constructor newWithDefaults();
+    void start();
+    void stop();
+    DeviceInfo pairByQr(UInt8[] qrData) throws SynoError;
+    DeviceInfo pairByCode(String code) throws SynoError;
+    DeviceInfo[] getPairedDevices() throws SynoError;
+    void removeDevice(UUID deviceId) throws SynoError;
+    void toggleFeature(UUID deviceId, Capability capability, Boolean enabled) throws SynoError;
+};
+
+interface IdentityManager {
+    UInt8[] getPublicKey() throws SynoError;
+    UInt8[] sign(UInt8[] message) throws SynoError;
+    Boolean verify(UInt8[] message, UInt8[] signature) throws SynoError;
+    Identity rotateIdentity() throws SynoError;
+};
+
+enum Platform {
+    Windows,
+    Linux,
+    MacOS,
+    Android,
+};
+
+enum Capability {
+    Pairing,
+    ClipboardText,
+    ClipboardImage,
+    ClipboardHistory,
+    FileTransfer,
+    FileManager,
+    SyncedFolders,
+    Notifications,
+    NotificationReply,
+    NotificationActions,
+    Calls,
+    CallHistory,
+    Messages,
+    MessagesSend,
+    MessagesMms,
+    ScreenMirroring,
+    ScreenRecording,
+    PhoneApps,
+    KeyboardInput,
+    TouchInput,
+    PhoneControls,
+    Touchpad,
+    AirMouse,
+    Keyboard,
+    VoiceTyping,
+    PresentationRemote,
+    Deck,
+    PcFileBrowser,
+    PcLock,
+    PcSleep,
+    PcWake,
+    Webcam,
+    PhotoScan,
+    PhoneSpeaker,
+    PhoneMic,
+    PcAudioToPhone,
+    MediaControls,
+    Battery,
+    FindDevice,
+    Timeline,
+    CommandPalette,
+    Shelf,
+    ConnectionDoctor,
+};
+
+record DeviceInfo {
+    UUID id;
+    String name;
+    Platform platform;
+    String osVersion;
+    String appVersion;
+    Capability[] capabilities;
+    UInt8[] publicKey;
+    I64 addedAt;
+    I64 lastSeen;
+    Boolean isTrusted;
+};
+
+record Identity {
+    UUID id;
+    UInt8[] signingKey;
+    UInt8[] verifyingKey;
+    I64 createdAt;
+};
+
+enum SynoError {
+    IdentityError,
+    TrustError,
+    SessionError,
+    StorageError,
+    TransportError,
+    CapabilityError,
+    FeatureError,
+    ProtocolError,
+    IoError,
+    SerializationError,
+    CborError,
+    CryptoError,
+    NotPaired,
+    NotConnected,
+    CapabilityNotSupported,
+    PermissionDenied,
+};

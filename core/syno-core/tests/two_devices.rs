@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use syno_core::*;
-use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Media, MediaCommand, Message, Notification, NotificationAction, Platform};
+use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Media, MediaCommand, Message, Notification, NotificationAction, PhoneControl, Platform};
 use tempfile::TempDir;
 use tokio::sync::broadcast::Receiver;
 use tokio::time::timeout;
@@ -581,4 +581,30 @@ async fn media_is_shown_and_controlled_only_while_enabled() {
 
     phone.toggle_feature(pc_id, Capability::MediaControls, false).await.unwrap();
     assert!(pc.deliver(phone_id, Message::MediaCommand(MediaCommand::Play), WAIT).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn phone_is_found_and_controlled_only_with_its_own_feature() {
+    let (dp, dc) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (phone, pc) = (device("phone", &dp).await, device("pc", &dc).await);
+    let phone_id = pair(&phone, &pc).await.id;
+    let pc_id = pc.identity().get_identity().await.unwrap().id;
+    let (mut on_phone, mut on_pc) = (phone.subscribe(), pc.subscribe());
+
+    for core in [(&pc, phone_id), (&phone, pc_id)] {
+        core.0.toggle_feature(core.1, Capability::FindDevice, true).await.unwrap();
+    }
+    pc.deliver(phone_id, Message::FindDeviceRing, WAIT).await.unwrap();
+    assert!(matches!(next_message(&mut on_phone).await, Message::FindDeviceRing));
+    phone.broadcast(Message::FindDeviceState { ringing: true }).await;
+    assert!(matches!(next_message(&mut on_pc).await, Message::FindDeviceState { ringing: true }));
+
+    // Achar o telefone não dá direito a mexer nele.
+    let torch = Message::PhoneControlSet(PhoneControl::Torch(true));
+    assert!(pc.send_message(phone_id, torch.clone()).await.is_err());
+    pc.toggle_feature(phone_id, Capability::PhoneControls, true).await.unwrap();
+    assert!(pc.deliver(phone_id, torch.clone(), WAIT).await.is_err());
+    phone.toggle_feature(pc_id, Capability::PhoneControls, true).await.unwrap();
+    pc.deliver(phone_id, torch, WAIT).await.unwrap();
+    assert!(matches!(next_message(&mut on_phone).await, Message::PhoneControlSet(PhoneControl::Torch(true))));
 }

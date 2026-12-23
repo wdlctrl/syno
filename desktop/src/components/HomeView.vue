@@ -4,7 +4,7 @@ import MediaPlayer from './MediaPlayer.vue';
 import NotificationsCard from './NotificationsCard.vue';
 import {
   celsius, memoryGb, storageGb, wifiLabel,
-  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer as Player, type PhoneNotifications, type TimelineEntry,
+  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer as Player, type PhoneControls, type PhoneNotifications, type TimelineEntry,
 } from '../api';
 
 const props = defineProps<{
@@ -12,18 +12,18 @@ const props = defineProps<{
   online: boolean;
   seen: string;
   status: DeviceStatus | null;
-  /** O telefone respondeu que o recurso está desligado lá. */
-  refused: boolean;
+  /** Recursos que o telefone respondeu estarem desligados lá. */
+  refused: string[];
   capabilities: Record<string, CapabilityStatus>;
   timeline: TimelineEntry[];
   notifications: PhoneNotifications | null;
-  notificationsRefused: boolean;
   player: Player | null;
-  playerRefused: boolean;
+  controls: PhoneControls | null;
+  ringing: boolean;
   now: number;
 }>();
 
-const emit = defineEmits<{ sendText: []; sendFiles: []; toggle: [key: string, enabled: boolean]; error: [message: string] }>();
+const emit = defineEmits<{ sendText: []; sendFiles: []; toggle: [key: string, enabled: boolean]; error: [message: string]; ring: [on: boolean]; control: [change: { Silent: boolean } | { Torch: boolean }] }>();
 
 const usedPercent = computed(() => {
   const s = props.status;
@@ -46,7 +46,7 @@ const missing = computed(() => {
   if (!battery.value) return '';
   if (!battery.value.available) return 'Atualize o syno no telefone para ver bateria e armazenamento.';
   if (!battery.value.enabled) return 'O estado do telefone está desligado neste computador.';
-  if (props.refused) return 'O estado do telefone está desligado lá. Ligue em recursos, no app do telefone.';
+  if (props.refused.includes('Battery')) return 'O estado do telefone está desligado lá. Ligue em recursos, no app do telefone.';
   return props.online ? 'Aguardando o telefone enviar o estado.' : 'O estado aparece quando o telefone se conectar.';
 });
 
@@ -67,16 +67,30 @@ function filesClicked() {
 
 const shortcuts = [
   { label: 'Espelhar tela', icon: 'M3 5h18v11H3zM8 20h8M12 16v4' },
-  { label: 'Tocar telefone', icon: 'M6 10a6 6 0 0112 0v5l2 2H4l2-2zM10 20h4' },
 ];
 
-const controls = [
-  { label: 'silêncio', icon: 'M20 14A8 8 0 1110 4a6.5 6.5 0 0010 10z' },
-  { label: 'luz', icon: 'M7 3h10v4l-2 4v10H9V11L7 7zM7 7h10M12 13v2' },
-  { label: 'wi-fi', icon: 'M3 9a13 13 0 0118 0M6 12.5a8.5 8.5 0 0112 0M9 16a4 4 0 016 0M12 19.5v.01' },
-  { label: 'bt', icon: 'M7 7l10 10-5 4V3l5 4L7 17' },
-  { label: 'hotspot', icon: 'M12 12v.01M8.5 15.5a5 5 0 117 0M5.5 18.5a9 9 0 1113 0' },
-];
+const find = computed(() => props.capabilities.FindDevice);
+const findHint = computed(() => {
+  if (!find.value) return '';
+  if (!find.value.available) return 'atualize o telefone';
+  if (!find.value.enabled) return 'ligar';
+  return props.ringing ? 'tocando' : '';
+});
+
+function findClicked() {
+  if (find.value?.enabled) emit('ring', !props.ringing);
+  else emit('toggle', 'FindDevice', true);
+}
+
+const controlling = computed(() => props.capabilities.PhoneControls);
+const controlsMessage = computed(() => {
+  if (!controlling.value) return '';
+  if (!controlling.value.available) return 'Atualize o syno no telefone para usar silêncio e lanterna daqui.';
+  if (!controlling.value.enabled) return 'Silêncio e lanterna do telefone.';
+  if (props.refused.includes('PhoneControls')) return 'Os controles estão desligados no telefone. Ligue em recursos, no app do telefone.';
+  if (props.online && props.controls?.silent === null) return 'Para usar o silêncio, abra ajustes no app do telefone e dê o acesso.';
+  return '';
+});
 </script>
 
 <template>
@@ -116,7 +130,7 @@ const controls = [
           :device-id="device.id"
           :online="online"
           :player="player"
-          :refused="playerRefused"
+          :refused="refused.includes('MediaControls')"
           :capability="capabilities.MediaControls"
           @toggle="(key, enabled) => emit('toggle', key, enabled)"
           @error="emit('error', $event)"
@@ -132,6 +146,10 @@ const controls = [
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6v18h12V7zM14 3v4h4M12 17v-6M9.5 13.5L12 11l2.5 2.5" /></svg>
           <span>Enviar arquivos<small v-if="filesHint" class="mono" :class="{ on: filesHint === 'ligar' }">{{ filesHint }}</small></span>
         </button>
+        <button class="shortcut" :class="{ ringing }" :disabled="!find?.available || (!online && find.enabled)" @click="findClicked">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0112 0v5l2 2H4l2-2zM10 20h4" /></svg>
+          <span>{{ ringing ? 'Parar de tocar' : 'Tocar telefone' }}<small v-if="findHint" class="mono" :class="{ on: findHint === 'ligar' }">{{ findHint }}</small></span>
+        </button>
         <button v-for="s in shortcuts" :key="s.label" class="shortcut" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="s.icon" /></svg>
           <span>{{ s.label }}<small class="mono">em breve</small></span>
@@ -143,7 +161,7 @@ const controls = [
         :device-id="device.id"
         :online="online"
         :list="notifications"
-        :refused="notificationsRefused"
+        :refused="refused.includes('Notifications')"
         :capabilities="capabilities"
         :now="now"
         @toggle="(key, enabled) => emit('toggle', key, enabled)"
@@ -153,10 +171,17 @@ const controls = [
 
     <div class="side-column">
       <section class="card">
-        <h2 class="mono soft split"><span>controles do telefone</span><span>em breve</span></h2>
-        <div class="controls">
-          <button v-for="c in controls" :key="c.label" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="c.icon" /></svg>{{ c.label }}</button>
+        <h2 class="mono soft">controles do telefone</h2>
+        <div v-if="controlling?.enabled" class="controls">
+          <button :disabled="!online || controls?.silent == null" :aria-pressed="!!controls?.silent" @click="emit('control', { Silent: !controls!.silent })">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14A8 8 0 1110 4a6.5 6.5 0 0010 10z" /></svg>silêncio
+          </button>
+          <button :disabled="!online || controls?.torch == null" :aria-pressed="!!controls?.torch" @click="emit('control', { Torch: !controls!.torch })">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v4l-2 4v10H9V11L7 7zM7 7h10M12 13v2" /></svg>lanterna
+          </button>
         </div>
+        <p v-if="controlsMessage" class="soft controls-message">{{ controlsMessage }}</p>
+        <button v-if="controlling?.available && !controlling.enabled" class="link" @click="emit('toggle', 'PhoneControls', true)">ligar</button>
       </section>
       <section class="card grow">
         <h2 class="mono soft">linha do tempo</h2>
@@ -203,8 +228,12 @@ h1 + p { margin-top: 6px; }
 .shortcut small { display: block; margin-top: 2px; font-weight: 400; color: var(--soft-text); }
 .shortcut small.on { color: var(--accent-text); }
 
-.controls { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
-.controls button { min-height: 68px; padding: 8px 2px; border-radius: 12px; background: var(--fill); color: var(--soft-text); display: flex; flex-direction: column; align-items: center; justify-content: space-between; font: 11px var(--font-mono); }
+.controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.controls button { min-height: 68px; padding: 10px 14px; border-radius: 12px; background: var(--fill); color: var(--text); display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; font: 12px var(--font-mono); }
+.controls button:disabled { color: var(--muted); }
+.controls button[aria-pressed='true'], .shortcut.ringing { background: var(--accent); color: #000; }
+.shortcut.ringing small { color: #000; }
+.controls-message { margin-top: 10px; }
 
 ol { list-style: none; }
 li { display: flex; gap: 14px; padding: 10px 0; }

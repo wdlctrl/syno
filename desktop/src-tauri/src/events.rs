@@ -164,6 +164,15 @@ fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, 
                 statuses.lock().unwrap().insert(device_id, snapshot.clone());
                 emit_device_status(app, device_id, &snapshot);
             }
+            Message::FindDeviceState { ringing } => {
+                let _ = app.emit("phone-ringing", serde_json::json!({ "deviceId": device_id, "ringing": ringing }));
+            }
+            Message::PhoneControlsState { silent, torch } => {
+                let _ = app.emit("phone-controls", serde_json::json!({
+                    "deviceId": device_id,
+                    "controls": { "silent": silent, "torch": torch },
+                }));
+            }
             Message::MediaState { granted, media } => players.update(app, device_id, granted, media),
             Message::NotificationList { granted, items } => notifications.replace(app, device_id, granted, items),
             Message::NotificationPosted(n) => notifications.post(app, device_id, n),

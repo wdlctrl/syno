@@ -1,6 +1,6 @@
 use tauri::{State, AppHandle, Manager};
 use syno_core::SynoCore;
-use syno_protocol::{DeviceInfo, Capability, MediaCommand, Message, ClipboardItem, FileEntry, Conversation, MessageAttachment};
+use syno_protocol::{DeviceInfo, Capability, MediaCommand, PhoneControl, Message, ClipboardItem, FileEntry, Conversation, MessageAttachment};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
@@ -173,6 +173,24 @@ pub async fn request_media(state: State<'_, AppState>, device_id: Uuid) -> Resul
 #[tauri::command]
 pub async fn control_media(state: State<'_, AppState>, device_id: Uuid, command: MediaCommand) -> Result<(), String> {
     state.core.deliver(device_id, Message::MediaCommand(command), DELIVERY_TIMEOUT).await.map_err(|e| e.to_string())
+}
+
+/// O telefone confirma no evento `phone-ringing`.
+#[tauri::command]
+pub async fn ring_phone(state: State<'_, AppState>, device_id: Uuid, ring: bool) -> Result<(), String> {
+    let message = if ring { Message::FindDeviceRing } else { Message::FindDeviceStop };
+    state.core.deliver(device_id, message, DELIVERY_TIMEOUT).await.map_err(|e| e.to_string())
+}
+
+/// A resposta chega no evento `phone-controls`.
+#[tauri::command]
+pub async fn request_phone_controls(state: State<'_, AppState>, device_id: Uuid) -> Result<(), String> {
+    state.core.send_message(device_id, Message::PhoneControlsRequest).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_phone_control(state: State<'_, AppState>, device_id: Uuid, control: PhoneControl) -> Result<(), String> {
+    state.core.deliver(device_id, Message::PhoneControlSet(control), DELIVERY_TIMEOUT).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

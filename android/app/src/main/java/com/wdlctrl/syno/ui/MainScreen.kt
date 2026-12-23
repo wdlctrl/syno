@@ -1,5 +1,6 @@
 package com.wdlctrl.syno.ui
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -15,13 +16,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -71,6 +77,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
+/** Recursos que dependem do acesso às notificações. */
+val NEEDS_NOTIFICATION_ACCESS = setOf("Notifications", "MediaControls")
+
 private val TABS = listOf("dispositivos", "recursos", "ajustes")
 
 @Composable
@@ -81,6 +90,8 @@ fun MainScreen(
     onRemove: (String) -> Unit,
     onToggle: (String, Boolean) -> Unit,
     onOpenNotificationAccess: () -> Unit,
+    onOpenSilenceAccess: () -> Unit,
+    onOpenAppInfo: () -> Unit,
     onMuteApp: (String, Boolean) -> Unit,
     onSendClipboard: () -> Unit,
     onSendFiles: () -> Unit,
@@ -105,7 +116,9 @@ fun MainScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(SynoColors.bg)) {
+    // Com o telefone deitado, a câmera e os botões do sistema ficam nas laterais.
+    val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+    Box(Modifier.fillMaxSize().background(SynoColors.bg).windowInsetsPadding(sides)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(
                 Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
@@ -125,8 +138,12 @@ fun MainScreen(
             HorizontalPager(pager, Modifier.weight(1f)) { page ->
                 when (page) {
                     0 -> Devices(state, query, onSelect, onRemove, onOpenPairing)
-                    1 -> Features(state, query, onToggle)
-                    else -> Settings(state, query, onOpenNotificationAccess, onMuteApp)
+                    1 -> Features(state, query) { key, enabled ->
+                        onToggle(key, enabled)
+                        // Quem volta da tela do Android encontra a explicação em ajustes.
+                        if (enabled && key in NEEDS_NOTIFICATION_ACCESS && !state.notificationAccess) openTab(2)
+                    }
+                    else -> Settings(state, query, onOpenNotificationAccess, onOpenSilenceAccess, onOpenAppInfo, onMuteApp)
                 }
             }
             state.transfers.forEach { TransferRow(it) { onCancelTransfer(it.id) } }
@@ -254,11 +271,22 @@ private fun FeatureRow(feature: Feature, onToggle: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun NotificationSettings(state: SynoState, query: String, onOpenAccess: () -> Unit, onMute: (String, Boolean) -> Unit) {
+private fun NotificationSettings(state: SynoState, query: String, onOpenAccess: () -> Unit, onOpenAppInfo: () -> Unit, onMute: (String, Boolean) -> Unit) {
     SynoCard("notificações e mídia no PC") {
         if (!state.notificationAccess) {
             Text("o Android pede que você dê ao syno o acesso às notificações, que também libera os controles de mídia", style = mono())
             SynoButton("dar acesso", onOpenAccess, accent = true)
+            // Desde o Android 13, apps instalados por um arquivo APK começam com esse acesso travado.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Text("o Android bloqueou?", style = sans(15), modifier = Modifier.padding(top = 8.dp))
+                listOf(
+                    "1. toque em \"dar acesso\", tente ligar o syno e feche o aviso de bloqueio",
+                    "2. volte aqui e abra as informações do app",
+                    "3. nos três pontinhos do canto, toque em \"permitir configurações restritas\"",
+                    "4. volte aqui e toque em \"dar acesso\" de novo",
+                ).forEach { Text(it, style = mono()) }
+                SynoButton("abrir informações do app", onOpenAppInfo)
+            }
             return@SynoCard
         }
         Text("o que estiver desligado aqui não sai do telefone", style = mono())
@@ -275,12 +303,28 @@ private fun NotificationSettings(state: SynoState, query: String, onOpenAccess: 
 }
 
 @Composable
-private fun Settings(state: SynoState, query: String, onOpenAccess: () -> Unit, onMute: (String, Boolean) -> Unit) {
+private fun Settings(
+    state: SynoState,
+    query: String,
+    onOpenAccess: () -> Unit,
+    onOpenSilenceAccess: () -> Unit,
+    onOpenAppInfo: () -> Unit,
+    onMute: (String, Boolean) -> Unit,
+) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        NotificationSettings(state, query, onOpenAccess, onMute)
+        NotificationSettings(state, query, onOpenAccess, onOpenAppInfo, onMute)
+        if (!state.canSilence) SynoCard("silêncio pelo PC") {
+            Text("para o PC pôr o telefone em silêncio, o Android pede o acesso ao \"não perturbe\"", style = mono())
+            SynoButton("dar acesso", onOpenSilenceAccess)
+        }
+        // A Xiaomi impede os apps de iniciar sozinhos e não informa se o usuário já liberou.
+        if (Build.MANUFACTURER.equals("xiaomi", ignoreCase = true)) SynoCard("voltar sozinho") {
+            Text("para o syno voltar depois de reiniciar o telefone, ligue \"início automático\" nas informações do app", style = mono())
+            SynoButton("abrir informações do app", onOpenAppInfo)
+        }
         SynoCard("privacidade") {
             listOf(
                 "conexões apenas na rede local",

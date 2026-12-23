@@ -572,6 +572,8 @@ pub(crate) fn required_capability(message: &Message) -> Option<Capability> {
         | Message::NotificationList { .. }
         | Message::NotificationPosted(_)
         | Message::NotificationRemoved { .. } => Some(Capability::Notifications),
+        Message::FindDeviceRing | Message::FindDeviceStop | Message::FindDeviceState { .. } => Some(Capability::FindDevice),
+        Message::PhoneControlsRequest | Message::PhoneControlsState { .. } | Message::PhoneControlSet(_) => Some(Capability::PhoneControls),
         Message::MediaRequest | Message::MediaState { .. } | Message::MediaCommand(_) => Some(Capability::MediaControls),
         Message::NotificationAction { reply: Some(_), .. } => Some(Capability::NotificationReply),
         Message::NotificationAction { reply: None, .. } => Some(Capability::NotificationActions),

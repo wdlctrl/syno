@@ -8,7 +8,7 @@ import HomeView from './components/HomeView.vue';
 import PairingDrawer from './components/PairingDrawer.vue';
 import {
   ago, capabilityGroups, capabilityLabel, clock, plain,
-  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer, type PhoneNotifications, type TimelineEntry, type Transfer,
+  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer, type PhoneControls, type PhoneNotifications, type TimelineEntry, type Transfer,
 } from './api';
 
 const tabs = ['início', 'mensagens', 'recursos', 'arquivos', 'apps', 'ajustes'] as const;
@@ -21,11 +21,12 @@ const selectedId = ref<string | null>(null);
 const connected = ref(new Set<string>());
 const capabilities = ref<Record<string, CapabilityStatus>>({});
 const statuses = ref<Record<string, DeviceStatus>>({});
+/** Recursos que o telefone respondeu estarem desligados lá, como `id:Battery`. */
 const refused = ref(new Set<string>());
 const notifications = ref<Record<string, PhoneNotifications>>({});
-const notificationsRefused = ref(new Set<string>());
 const players = ref<Record<string, MediaPlayer>>({});
-const playersRefused = ref(new Set<string>());
+const controls = ref<Record<string, PhoneControls>>({});
+const ringing = ref(new Set<string>());
 const timeline = ref<TimelineEntry[]>([]);
 const transfers = ref<Transfer[]>([]);
 const pairing = ref(false);
@@ -39,6 +40,9 @@ const nav = ref<HTMLElement | null>(null);
 const selected = computed(() => devices.value.find((d) => d.id === selectedId.value) ?? null);
 const online = computed(() => !!selected.value && connected.value.has(selected.value.id));
 const nameOf = (id: string) => devices.value.find((d) => d.id === id)?.name ?? 'dispositivo';
+
+const refusedHere = computed(() =>
+  Object.keys(capabilities.value).filter((key) => refused.value.has(`${selectedId.value}:${key}`)));
 
 const showList = computed(() => tab.value === 'recursos' || (tab.value === 'início' && !!plain(query.value)));
 
@@ -103,6 +107,10 @@ async function loadSelected() {
   if (snapshot) statuses.value[deviceId] = snapshot;
   if (list) notifications.value[deviceId] = list;
   if (player) players.value[deviceId] = player;
+  // Estes o backend não guarda: valem só enquanto o telefone está por perto.
+  if (status.PhoneControls?.enabled && connected.value.has(deviceId) && !controls.value[deviceId]) {
+    await invoke('request_phone_controls', { deviceId });
+  }
 }
 
 async function select(id: string) {
@@ -116,18 +124,17 @@ async function toggle(key: string, enabled: boolean) {
   if (!deviceId) return;
   try {
     await invoke('toggle_feature', { deviceId, capability: key, enabled });
+    refused.value.delete(`${deviceId}:${key}`);
     if (key === 'Battery') {
-      refused.value.delete(deviceId);
       if (!enabled) delete statuses.value[deviceId];
       else if (connected.value.has(deviceId)) await invoke('request_device_status', { deviceId });
     }
     if (key === 'Notifications') {
-      notificationsRefused.value.delete(deviceId);
       if (!enabled) delete notifications.value[deviceId];
       else if (connected.value.has(deviceId)) await invoke('request_notifications', { deviceId });
     }
+    if (key === 'PhoneControls' && !enabled) delete controls.value[deviceId];
     if (key === 'MediaControls') {
-      playersRefused.value.delete(deviceId);
       if (!enabled) delete players.value[deviceId];
       else if (connected.value.has(deviceId)) await invoke('request_media', { deviceId });
     }
@@ -136,6 +143,22 @@ async function toggle(key: string, enabled: boolean) {
     notify(String(e), true);
   }
   await loadSelected().catch(() => {});
+}
+
+async function ring(on: boolean) {
+  try {
+    await invoke('ring_phone', { deviceId: selectedId.value, ring: on });
+  } catch (e) {
+    notify(String(e), true);
+  }
+}
+
+async function control(change: { Silent: boolean } | { Torch: boolean }) {
+  try {
+    await invoke('set_phone_control', { deviceId: selectedId.value, control: change });
+  } catch (e) {
+    notify(String(e), true);
+  }
 }
 
 async function sendText() {
@@ -246,44 +269,56 @@ onMounted(async () => {
     listen('open-settings', () => open('ajustes')),
     listen<string>('device-connected', async ({ payload: id }) => {
       connected.value.add(id);
-      refused.value.delete(id);
-      notificationsRefused.value.delete(id);
-      playersRefused.value.delete(id);
+      // Pode ter sido ligado lá enquanto estava fora.
+      refused.value = new Set([...refused.value].filter((key) => !key.startsWith(id)));
       await loadDevices();
       record(`${nameOf(id)} conectado`, 'Pela rede local');
     }),
     listen<string>('device-disconnected', async ({ payload: id }) => {
       connected.value.delete(id);
       delete players.value[id];
+      delete controls.value[id];
+      ringing.value.delete(id);
       record(`${nameOf(id)} desconectado`, 'Fora de alcance');
       await loadDevices();
     }),
     listen<{ deviceId: string; snapshot: DeviceStatus }>('device-status', ({ payload }) => {
       statuses.value[payload.deviceId] = payload.snapshot;
-      refused.value.delete(payload.deviceId);
+      refused.value.delete(`${payload.deviceId}:Battery`);
     }),
     listen<{ deviceId: string; capability: string }>('capability-changed', ({ payload }) => {
       // O início já explica esse caso; o pedido é automático, não uma ação do usuário.
       if (payload.capability === 'Battery') {
-        refused.value.add(payload.deviceId);
+        refused.value.add(`${payload.deviceId}:Battery`);
         delete statuses.value[payload.deviceId];
       } else if (payload.capability === 'Notifications') {
-        notificationsRefused.value.add(payload.deviceId);
+        refused.value.add(`${payload.deviceId}:Notifications`);
         delete notifications.value[payload.deviceId];
       } else if (payload.capability === 'MediaControls') {
-        playersRefused.value.add(payload.deviceId);
+        refused.value.add(`${payload.deviceId}:MediaControls`);
         delete players.value[payload.deviceId];
+      } else if (payload.capability === 'PhoneControls') {
+        refused.value.add(`${payload.deviceId}:PhoneControls`);
+        delete controls.value[payload.deviceId];
       } else {
         notify(`${capabilityLabel(payload.capability)} está desligado no outro dispositivo`, true);
       }
     }),
     listen<{ deviceId: string; list: PhoneNotifications }>('notifications', ({ payload }) => {
       notifications.value[payload.deviceId] = payload.list;
-      notificationsRefused.value.delete(payload.deviceId);
+      refused.value.delete(`${payload.deviceId}:Notifications`);
     }),
     listen<{ deviceId: string; player: MediaPlayer }>('media', ({ payload }) => {
       players.value[payload.deviceId] = payload.player;
-      playersRefused.value.delete(payload.deviceId);
+      refused.value.delete(`${payload.deviceId}:MediaControls`);
+    }),
+    listen<{ deviceId: string; controls: PhoneControls }>('phone-controls', ({ payload }) => {
+      controls.value[payload.deviceId] = payload.controls;
+      refused.value.delete(`${payload.deviceId}:PhoneControls`);
+    }),
+    listen<{ deviceId: string; ringing: boolean }>('phone-ringing', ({ payload }) => {
+      if (payload.ringing) ringing.value.add(payload.deviceId);
+      else ringing.value.delete(payload.deviceId);
     }),
     listen<Transfer>('file-transfer', (e) => transferChanged(e.payload)),
     listen<string>('clipboard-received', ({ payload: id }) => {
@@ -340,14 +375,16 @@ onUnmounted(() => {
         :online="online"
         :seen="ago(selected!.last_seen, now)"
         :status="statuses[selected!.id] ?? null"
-        :refused="refused.has(selected!.id)"
+        :refused="refusedHere"
         :capabilities="capabilities"
         :timeline="timeline"
         :notifications="notifications[selected!.id] ?? null"
-        :notifications-refused="notificationsRefused.has(selected!.id)"
         :now="now"
         :player="players[selected!.id] ?? null"
-        :player-refused="playersRefused.has(selected!.id)"
+        :controls="controls[selected!.id] ?? null"
+        :ringing="ringing.has(selected!.id)"
+        @ring="ring"
+        @control="control"
         @send-text="sendText"
         @send-files="sendFiles"
         @toggle="toggle"

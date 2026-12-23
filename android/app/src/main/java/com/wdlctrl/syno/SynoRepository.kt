@@ -45,6 +45,8 @@ data class SynoState(
     /** O usuário deu ao syno o acesso às notificações nos ajustes do Android. */
     val notificationAccess: Boolean = false,
     val notificationApps: List<NotificationApp> = emptyList(),
+    /** Acesso ao "não perturbe", para pôr em silêncio pelo PC. */
+    val canSilence: Boolean = false,
 ) {
     val selected: Device? get() = devices.find { it.id == selectedId }
 }
@@ -84,6 +86,9 @@ class SynoRepository(private val app: Context) : EventListener {
     private var sentMedia: PhoneMedia? = null
     private var sentMediaAccess: Boolean? = null
 
+    private val ringer = Ringer(app) { ringing -> launch { node().publishRinging(ringing) } }
+    private val controls = PhoneControls(app) { publishControls() }
+
     init {
         launch {
             for (signal in notificationSignal) {
@@ -117,11 +122,14 @@ class SynoRepository(private val app: Context) : EventListener {
     }
 
     fun start() = launch {
+        controls.start()
         node().start()
         refresh()
     }
 
     fun stop() = launch {
+        controls.stop()
+        ringer.stop()
         node().stop()
         refresh()
     }
@@ -147,6 +155,7 @@ class SynoRepository(private val app: Context) : EventListener {
         if (key == "Battery" && enabled) publishStatus()
         if (key == "Notifications" && enabled) publishNotifications()
         if (key == "MediaControls" && enabled) publishMedia(everything = true)
+        if (key == "PhoneControls" && enabled) publishControls()
     }
 
     fun remove(id: String) = launch {
@@ -172,13 +181,19 @@ class SynoRepository(private val app: Context) : EventListener {
     }
 
     /** Relê o acesso, que muda fora do app, e a lista de apps. */
-    fun refreshNotificationAccess() = launch {
-        _state.update { it.copy(notificationAccess = NotificationListener.isGranted(app), notificationApps = choices.all()) }
+    fun refreshAccess() = launch {
+        _state.update {
+            it.copy(
+                notificationAccess = NotificationListener.isGranted(app),
+                notificationApps = choices.all(),
+                canSilence = PhoneControls.canSilence(app),
+            )
+        }
     }
 
     fun muteApp(id: String, muted: Boolean) {
         choices.setMuted(id, muted)
-        refreshNotificationAccess()
+        refreshAccess()
         notificationsChanged()
         mediaChanged()
     }
@@ -191,7 +206,7 @@ class SynoRepository(private val app: Context) : EventListener {
         val now = listener?.read(choices)?.associateBy { it.item.id }
         val before = mirrored
         mirrored = now
-        refreshNotificationAccess()
+        refreshAccess()
         try {
             if (everything || now == null || before == null) {
                 node().publishNotifications(NotificationListener.isGranted(app), now?.values?.map { it.item }.orEmpty())
@@ -209,6 +224,16 @@ class SynoRepository(private val app: Context) : EventListener {
             // Quem reconectar pede a lista inteira.
             Log.w("syno", "notificações não enviadas", e)
         }
+    }
+
+    // ---- Achar e controlar o telefone ----
+
+    fun stopRinging() {
+        ringer.stop()
+    }
+
+    private fun publishControls() {
+        launch { node().publishControls(controls.silent, controls.torch) }
     }
 
     // ---- Mídia ----
@@ -381,6 +406,14 @@ class SynoRepository(private val app: Context) : EventListener {
                 Event.ConnectionChanged -> refresh()
                 Event.StatusRequested -> publishStatus()
                 Event.NotificationsRequested -> publishNotifications()
+                Event.RingRequested -> ringer.start()
+                Event.RingStopped -> ringer.stop()
+                Event.ControlsRequested -> publishControls()
+                is Event.SilentChanged -> {
+                    controls.setSilent(event.on)
+                    publishControls()
+                }
+                is Event.TorchChanged -> controls.setTorch(event.on)
                 Event.MediaRequested -> publishMedia(everything = true)
                 is Event.MediaCommanded -> {
                     NotificationListener.current?.media?.control(choices, event.command)

@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use syno_core::{CoreEvent, FileError, SynoConfig, SynoCore, SynoError, TransferState};
-use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Media, MediaCommand, Message, Notification, NotificationAction, Platform};
+use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Media, MediaCommand, Message, Notification, NotificationAction, PhoneControl, Platform};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -180,6 +180,12 @@ pub enum Event {
     /// Um PC quer saber o que está tocando; responda com `publish_media`, com a capa.
     MediaRequested,
     MediaCommanded { command: PlayerCommand },
+    RingRequested,
+    RingStopped,
+    /// Um PC quer saber como estão; responda com `publish_controls`.
+    ControlsRequested,
+    SilentChanged { on: bool },
+    TorchChanged { on: bool },
 }
 
 /// Chamado em uma thread do Rust.
@@ -322,6 +328,15 @@ impl SynoNode {
         self.broadcast(Message::NotificationList { granted, items }).await
     }
 
+    pub async fn publish_ringing(&self, ringing: bool) -> Result<()> {
+        self.broadcast(Message::FindDeviceState { ringing }).await
+    }
+
+    /// `silent` nulo: falta o acesso. `torch` nulo: não há lanterna livre.
+    pub async fn publish_controls(&self, silent: Option<bool>, torch: Option<bool>) -> Result<()> {
+        self.broadcast(Message::PhoneControlsState { silent, torch }).await
+    }
+
     pub async fn publish_media(&self, granted: bool, media: Option<PhoneMedia>) -> Result<()> {
         self.broadcast(Message::MediaState { granted, media: media.map(Into::into) }).await
     }
@@ -462,6 +477,11 @@ fn translate(event: CoreEvent) -> Option<Event> {
         CoreEvent::Message { message, .. } => match *message {
             Message::ClipboardText { content, .. } => Some(Event::TextReceived { text: content }),
             Message::DeviceStatusRequest => Some(Event::StatusRequested),
+            Message::FindDeviceRing => Some(Event::RingRequested),
+            Message::FindDeviceStop => Some(Event::RingStopped),
+            Message::PhoneControlsRequest => Some(Event::ControlsRequested),
+            Message::PhoneControlSet(PhoneControl::Silent(on)) => Some(Event::SilentChanged { on }),
+            Message::PhoneControlSet(PhoneControl::Torch(on)) => Some(Event::TorchChanged { on }),
             Message::MediaRequest => Some(Event::MediaRequested),
             Message::MediaCommand(command) => Some(Event::MediaCommanded { command: command.into() }),
             Message::NotificationsRequest => Some(Event::NotificationsRequested),

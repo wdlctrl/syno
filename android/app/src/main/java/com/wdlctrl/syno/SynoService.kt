@@ -102,7 +102,12 @@ class SynoService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP_RINGING) {
+            syno.stopRinging()
+            return START_STICKY
+        }
         if (intent?.action == ACTION_STOP) {
+            preferences(this).edit().putBoolean(TURNED_OFF, true).apply()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -142,8 +147,20 @@ class SynoService : Service() {
         private const val FILES_CHANNEL = "files"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "com.wdlctrl.syno.STOP"
+        private const val ACTION_STOP_RINGING = "com.wdlctrl.syno.STOP_RINGING"
+        private const val TURNED_OFF = "turned-off"
+
+        private fun preferences(context: Context) = context.getSharedPreferences("service", Context.MODE_PRIVATE)
+
+        /** O usuário usou "desligar"; vale até ele abrir o app. */
+        fun wasTurnedOff(context: Context) = preferences(context).getBoolean(TURNED_OFF, false)
+
+        fun stopRinging(context: Context): PendingIntent = PendingIntent.getService(
+            context, 1, Intent(context, SynoService::class.java).setAction(ACTION_STOP_RINGING), PendingIntent.FLAG_IMMUTABLE,
+        )
 
         fun start(context: Context) {
+            preferences(context).edit().remove(TURNED_OFF).apply()
             ContextCompat.startForegroundService(context, Intent(context, SynoService::class.java))
         }
     }

@@ -60,6 +60,7 @@ impl Capability {
         vec![
             Self::Pairing, Self::ClipboardText, Self::Battery, Self::FileTransfer,
             Self::Notifications, Self::NotificationReply, Self::NotificationActions, Self::MediaControls,
+            Self::FindDevice, Self::PhoneControls,
         ]
     }
 
@@ -314,6 +315,13 @@ pub enum Message {
     DeviceStatus(DeviceStatus),
     FindDeviceRing,
     FindDeviceStop,
+    /// O telefone começou ou parou de tocar.
+    FindDeviceState { ringing: bool },
+    /// Pede um `PhoneControlsState`.
+    PhoneControlsRequest,
+    /// `silent` é `None` quando falta o acesso ao "não perturbe"; `torch`, quando não há lanterna livre.
+    PhoneControlsState { silent: Option<bool>, torch: Option<bool> },
+    PhoneControlSet(PhoneControl),
 
     // Timeline
     TimelineRequest { limit: usize, offset: usize },
@@ -380,6 +388,12 @@ pub struct Media {
     pub can_next: bool,
     pub can_previous: bool,
     pub can_seek: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PhoneControl {
+    Silent(bool),
+    Torch(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

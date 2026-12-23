@@ -72,6 +72,12 @@ export interface Media {
   can_seek: boolean;
 }
 
+/** `silent` é `null` sem o acesso ao "não perturbe"; `torch`, sem lanterna livre. */
+export interface PhoneControls {
+  silent: boolean | null;
+  torch: boolean | null;
+}
+
 export interface PairingOffer {
   code: string;
   qr_svg: string;

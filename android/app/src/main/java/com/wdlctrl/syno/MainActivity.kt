@@ -2,8 +2,11 @@ package com.wdlctrl.syno
 
 import android.Manifest
 import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -14,6 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.wdlctrl.syno.ui.MainScreen
+import com.wdlctrl.syno.ui.NEEDS_NOTIFICATION_ACCESS
 import com.wdlctrl.syno.ui.SynoTheme
 
 class MainActivity : ComponentActivity() {
@@ -44,9 +48,13 @@ class MainActivity : ComponentActivity() {
                     onRemove = { syno.remove(it) },
                     onToggle = { key, enabled ->
                         syno.setFeature(key, enabled)
-                        if (key in setOf("Notifications", "MediaControls") && enabled && !state.notificationAccess) openNotificationAccess()
+                        if (key in NEEDS_NOTIFICATION_ACCESS && enabled && !state.notificationAccess) openNotificationAccess()
                     },
                     onOpenNotificationAccess = ::openNotificationAccess,
+                    onOpenSilenceAccess = { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) },
+                    onOpenAppInfo = {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+                    },
                     onMuteApp = { id, muted -> syno.muteApp(id, muted) },
                     onSendClipboard = ::sendClipboard,
                     onSendFiles = { pickFiles.launch("*/*") },
@@ -63,7 +71,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         SynoService.start(this)
-        syno.refreshNotificationAccess()
+        syno.refreshAccess()
     }
 
     private fun openNotificationAccess() = startActivity(NotificationListener.settings(this))

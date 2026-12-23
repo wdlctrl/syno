@@ -3,6 +3,7 @@ package com.wdlctrl.syno
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -10,8 +11,10 @@ import com.wdlctrl.syno.ffi.Device
 import com.wdlctrl.syno.ffi.Event
 import com.wdlctrl.syno.ffi.EventListener
 import com.wdlctrl.syno.ffi.Feature
+import com.wdlctrl.syno.ffi.Outcome
 import com.wdlctrl.syno.ffi.SynoException
 import com.wdlctrl.syno.ffi.SynoNode
+import com.wdlctrl.syno.ffi.Transfer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 
 data class SynoState(
@@ -34,12 +38,17 @@ data class SynoState(
     val selectedId: String? = null,
     val features: List<Feature> = emptyList(),
     val pairing: Pairing? = null,
+    /** Só as que estão em andamento. */
+    val transfers: List<Transfer> = emptyList(),
 ) {
     val selected: Device? get() = devices.find { it.id == selectedId }
 }
 
 /** Tela de pareamento aberta. `code` é nulo enquanto o código é gerado. */
 data class Pairing(val code: String? = null, val busy: Boolean = false)
+
+/** Arquivo recebido; `uri` é nulo quando o Android não deixa outros apps abrirem. */
+data class ReceivedFile(val name: String, val uri: Uri?)
 
 data class Notice(val text: String, val isError: Boolean = false)
 
@@ -56,10 +65,17 @@ class SynoRepository(private val app: Context) : EventListener {
     private val _notices = MutableSharedFlow<Notice>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val notices = _notices.asSharedFlow()
 
+    private val _received = MutableSharedFlow<ReceivedFile>(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val received = _received.asSharedFlow()
+
     private suspend fun node(): SynoNode = nodeLock.withLock {
         node ?: withContext(Dispatchers.IO) {
+            // Antes de abrir: depois disso, os pedaços podem ser de um recebimento em andamento.
+            val leftovers = leftoverFiles(app)
+            launch { leftovers.forEach { keep(it, it.name) } }
             SynoNode.open(
                 dataDir = app.noBackupFilesDir.resolve("syno").path,
+                incomingDir = incomingDir(app).path,
                 deviceName = Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL,
                 osVersion = "Android ${Build.VERSION.RELEASE}",
                 listener = this@SynoRepository,
@@ -173,7 +189,89 @@ class SynoRepository(private val app: Context) : EventListener {
         Notice(e.message.orEmpty(), isError = true)
     }
 
+    // ---- Arquivos ----
+
+    /** Abre os arquivos escolhidos; os que não puderem ser lidos ficam de fora. */
+    suspend fun open(uris: List<Uri>): List<OutgoingFile> = withContext(Dispatchers.IO) {
+        uris.mapNotNull { uri ->
+            try {
+                openForSending(app, uri)
+            } catch (e: IOException) {
+                Log.w("syno", "arquivo ilegível", e)
+                null
+            } catch (e: SecurityException) {
+                Log.w("syno", "arquivo sem permissão", e)
+                null
+            }
+        }
+    }
+
+    fun sendFiles(uris: List<Uri>) = launch {
+        val files = open(uris)
+        _notices.emit(deliverFiles(files, unreadable = uris.size - files.size))
+    }
+
+    /** Envia um por vez ao dispositivo selecionado e descreve o resultado. */
+    suspend fun deliverFiles(files: List<OutgoingFile>, unreadable: Int): Notice {
+        if (files.isEmpty()) return Notice("não foi possível ler o arquivo", isError = true)
+        val pending = ArrayDeque(files)
+        return try {
+            if (_state.value.devices.isEmpty()) refresh()
+            val target = _state.value.selected ?: return Notice("nenhum dispositivo pareado", isError = true)
+            while (pending.isNotEmpty()) {
+                val file = pending.removeFirst()
+                node().sendFile(target.id, file.name, file.descriptor.detachFd())
+            }
+            val sent = if (files.size == 1) "${files[0].name} enviado" else "${files.size} arquivos enviados"
+            if (unreadable > 0) Notice("$sent; não foi possível ler $unreadable", isError = true)
+            else Notice("$sent para ${target.name}")
+        } catch (e: SynoException) {
+            Notice(e.message.orEmpty(), isError = true)
+        } finally {
+            pending.forEach { it.descriptor.close() }
+        }
+    }
+
+    fun cancelTransfer(id: String) = launch { node().cancelTransfer(id) }
+
+    private fun transferChanged(transfer: Transfer) {
+        val active = transfer.outcome is Outcome.Active
+        _state.update { s ->
+            val known = s.transfers.any { it.id == transfer.id }
+            s.copy(
+                transfers = when {
+                    !active -> s.transfers.filter { it.id != transfer.id }
+                    known -> s.transfers.map { if (it.id == transfer.id) transfer else it }
+                    else -> s.transfers + transfer
+                }
+            )
+        }
+        // Quem envia já recebe o resultado em `deliverFiles`.
+        if (active || !transfer.incoming) return
+        launch {
+            when (val outcome = transfer.outcome) {
+                is Outcome.Done -> keep(File(outcome.path ?: return@launch), transfer.name)
+                is Outcome.Failed -> _notices.emit(Notice("${transfer.name}: ${outcome.reason}", isError = true))
+                else -> {}
+            }
+        }
+    }
+
+    private suspend fun keep(received: File, name: String) {
+        try {
+            val uri = withContext(Dispatchers.IO) { moveToDownloads(app, received, name) }
+            _received.emit(ReceivedFile(name, uri))
+            _notices.emit(Notice("$name recebido"))
+        } catch (e: IOException) {
+            Log.w("syno", "arquivo recebido não foi para Downloads", e)
+            // Continua guardado no app, para tentar na próxima vez que ele abrir.
+            _notices.emit(Notice("sem espaço ou acesso para guardar $name em Downloads", isError = true))
+        }
+    }
+
     override fun onEvent(event: Event) {
+        // Em ordem e sem corrotina, para o fim nunca ser aplicado antes do progresso.
+        if (event is Event.TransferChanged) return transferChanged(event.transfer)
         launch {
             when (event) {
                 is Event.Paired -> paired(event.name)
@@ -183,6 +281,7 @@ class SynoRepository(private val app: Context) : EventListener {
                 }
                 Event.ConnectionChanged -> refresh()
                 Event.StatusRequested -> publishStatus()
+                is Event.TransferChanged -> {}
                 is Event.TextReceived -> {
                     withContext(Dispatchers.Main) {
                         app.getSystemService(ClipboardManager::class.java)

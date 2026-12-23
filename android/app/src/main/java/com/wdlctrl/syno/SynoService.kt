@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 /** Mantém a conexão com o PC enquanto o app está em segundo plano. */
 class SynoService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main)
+    private var lastFileNotification = 100
     private var multicast: WifiManager.MulticastLock? = null
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -57,6 +58,9 @@ class SynoService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Conexão com o PC", NotificationManager.IMPORTANCE_LOW)
         )
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(FILES_CHANNEL, "Arquivos recebidos", NotificationManager.IMPORTANCE_DEFAULT)
+        )
         ServiceCompat.startForeground(
             this, NOTIFICATION_ID, notification("procurando dispositivos"),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
@@ -68,6 +72,7 @@ class SynoService : Service() {
             .apply { setReferenceCounted(false); acquire() }
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
 
+        scope.launch { syno.received.collect(::notifyReceived) }
         syno.start()
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         scope.launch {
@@ -78,6 +83,22 @@ class SynoService : Service() {
                     getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
                 }
         }
+    }
+
+    private fun notifyReceived(file: ReceivedFile) {
+        val id = ++lastFileNotification
+        val open = file.uri?.let {
+            val view = Intent(Intent.ACTION_VIEW, it).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            PendingIntent.getActivity(this, id, view, PendingIntent.FLAG_IMMUTABLE)
+        }
+        val notification = NotificationCompat.Builder(this, FILES_CHANNEL)
+            .setSmallIcon(R.drawable.ic_file)
+            .setContentTitle(file.name)
+            .setContentText(if (open == null) "recebido, na pasta do syno" else "recebido, em Downloads/syno")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(id, notification)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -118,6 +139,7 @@ class SynoService : Service() {
 
     companion object {
         private const val CHANNEL = "connection"
+        private const val FILES_CHANNEL = "files"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "com.wdlctrl.syno.STOP"
 

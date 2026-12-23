@@ -110,7 +110,7 @@ async fn listen(core: &SynoCore) -> Result<()> {
                     println!("{}: {content}", name_of(core, device_id).await);
                 }
             }
-            CoreEvent::Refused { .. } => {}
+            CoreEvent::Refused { .. } | CoreEvent::Transfer(_) => {}
         }
     }
 }

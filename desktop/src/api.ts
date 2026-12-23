@@ -35,6 +35,20 @@ export interface PairingOffer {
   expires_in_secs: number;
 }
 
+/** Espelha `emit_file_transfer` do backend. Tamanhos em bytes. */
+export interface Transfer {
+  id: string;
+  deviceId: string;
+  name: string;
+  size: number;
+  transferred: number;
+  incoming: boolean;
+  state: 'active' | 'done' | 'failed';
+  /** Onde ficou, ao receber. */
+  folder: string | null;
+  error: string | null;
+}
+
 export interface TimelineEntry {
   time: string;
   what: string;

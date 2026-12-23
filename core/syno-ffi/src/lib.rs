@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
-use syno_core::{CoreEvent, SynoConfig, SynoCore, SynoError};
+use syno_core::{CoreEvent, FileError, SynoConfig, SynoCore, SynoError, TransferState};
 use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Message, Platform};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
@@ -78,6 +78,27 @@ pub struct PairingOffer {
 
 /// Tamanhos em bytes.
 #[derive(uniffi::Record)]
+pub struct Transfer {
+    pub id: String,
+    pub device_id: String,
+    pub name: String,
+    pub size: u64,
+    pub transferred: u64,
+    pub incoming: bool,
+    pub outcome: Outcome,
+}
+
+#[derive(uniffi::Enum)]
+pub enum Outcome {
+    Active,
+    /// `path` só vem em arquivos recebidos.
+    Done { path: Option<String> },
+    Cancelled,
+    Failed { reason: String },
+}
+
+/// Tamanhos em bytes.
+#[derive(uniffi::Record)]
 pub struct Status {
     pub battery_level: u8,
     pub charging: bool,
@@ -98,6 +119,7 @@ pub enum Event {
     TextReceived { text: String },
     /// Um PC quer o estado do aparelho agora; responda com `publish_status`.
     StatusRequested,
+    TransferChanged { transfer: Transfer },
 }
 
 /// Chamado em uma thread do Rust.
@@ -114,12 +136,13 @@ pub struct SynoNode {
 #[uniffi::export]
 impl SynoNode {
     #[uniffi::constructor]
-    pub fn open(data_dir: String, device_name: String, os_version: String, listener: Box<dyn EventListener>) -> Result<Arc<Self>> {
+    pub fn open(data_dir: String, incoming_dir: String, device_name: String, os_version: String, listener: Box<dyn EventListener>) -> Result<Arc<Self>> {
         let config = SynoConfig {
             device_name,
             platform: Platform::Android,
             os_version,
             data_dir,
+            downloads_dir: incoming_dir,
             allowed_capabilities: Capability::implemented(),
             enable_mdns: true,
             auto_connect: true,
@@ -232,6 +255,29 @@ impl SynoNode {
         self.run(move |core| async move { core.broadcast(message).await; Ok(()) }).await
     }
 
+    /// Assume o descritor, que é fechado aqui dê certo ou não. Só retorna quando
+    /// o outro lado gravou o arquivo.
+    pub async fn send_file(&self, device_id: String, name: String, descriptor: i32) -> Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::FromRawFd;
+            // SAFETY: o app entrega um descritor destacado com `detachFd`, que ninguém mais fecha.
+            let file = unsafe { std::fs::File::from_raw_fd(descriptor) };
+            let id = parse_id(&device_id)?;
+            self.run(move |core| async move { core.send_file(id, &name, file).await }).await
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (device_id, name, descriptor);
+            Err(SynoException::Failed("não suportado neste sistema".into()))
+        }
+    }
+
+    pub fn cancel_transfer(&self, id: String) -> Result<()> {
+        self.core.cancel_transfer(parse_id(&id)?);
+        Ok(())
+    }
+
     /// Só retorna quando o outro lado recebeu.
     pub async fn send_text(&self, device_id: String, text: String) -> Result<()> {
         let id = parse_id(&device_id)?;
@@ -282,6 +328,22 @@ fn translate(event: CoreEvent) -> Option<Event> {
             Message::DeviceStatusRequest => Some(Event::StatusRequested),
             _ => None,
         },
+        CoreEvent::Transfer(t) => Some(Event::TransferChanged {
+            transfer: Transfer {
+                id: t.id.to_string(),
+                device_id: t.device_id.to_string(),
+                name: t.name,
+                size: t.size,
+                transferred: t.transferred,
+                incoming: t.incoming,
+                outcome: match t.state {
+                    TransferState::Active => Outcome::Active,
+                    TransferState::Done { path } => Outcome::Done { path: path.map(|p| p.to_string_lossy().into_owned()) },
+                    TransferState::Failed(FileError::Cancelled) => Outcome::Cancelled,
+                    TransferState::Failed(e) => Outcome::Failed { reason: e.to_string() },
+                },
+            },
+        }),
         // `send_text` já devolve esse caso como erro.
         CoreEvent::Refused { .. } => None,
     }

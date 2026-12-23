@@ -23,11 +23,9 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 dirs = { workspace = true }
 mime = { workspace = true }
-mime_guess = { workspace = true }
 url = { workspace = true }
 hostname = { workspace = true }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
-sha2 = { workspace = true }
 tauri-plugin-clipboard-manager = "2.0"
 tauri-plugin-dialog = "2.0"
 tauri-plugin-fs = "2.0"

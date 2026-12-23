@@ -1,6 +1,7 @@
 use tauri::{AppHandle, Emitter};
-use syno_core::{CoreEvent, SynoCore};
+use syno_core::{CoreEvent, SynoCore, Transfer, TransferState};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_notification::NotificationExt;
 use tokio::sync::broadcast::error::RecvError;
 use syno_protocol::{DeviceInfo, Capability, Message, Notification, Conversation, ClipboardItem, FileEntry};
 use uuid::Uuid;
@@ -43,19 +44,22 @@ pub fn emit_clipboard_received(app: &AppHandle, device_id: Uuid, item: &Clipboar
     }));
 }
 
-pub fn emit_file_transfer_progress(app: &AppHandle, device_id: Uuid, transfer_id: Uuid, progress: f32) {
-    let _ = app.emit("file-transfer-progress", serde_json::json!({
-        "deviceId": device_id,
-        "transferId": transfer_id,
-        "progress": progress
-    }));
-}
-
-pub fn emit_file_transfer_complete(app: &AppHandle, device_id: Uuid, transfer_id: Uuid, path: &str) {
-    let _ = app.emit("file-transfer-complete", serde_json::json!({
-        "deviceId": device_id,
-        "transferId": transfer_id,
-        "path": path
+pub fn emit_file_transfer(app: &AppHandle, transfer: &Transfer) {
+    let (state, folder, error) = match &transfer.state {
+        TransferState::Active => ("active", None, None),
+        TransferState::Done { path } => ("done", path.as_ref().and_then(|p| p.parent()), None),
+        TransferState::Failed(e) => ("failed", None, Some(e.to_string())),
+    };
+    let _ = app.emit("file-transfer", serde_json::json!({
+        "id": transfer.id,
+        "deviceId": transfer.device_id,
+        "name": transfer.name,
+        "size": transfer.size,
+        "transferred": transfer.transferred,
+        "incoming": transfer.incoming,
+        "state": state,
+        "folder": folder,
+        "error": error,
     }));
 }
 
@@ -137,6 +141,15 @@ fn forward(app: &AppHandle, statuses: &Statuses, event: CoreEvent) {
             let _ = app.emit("device-disconnected", device_id);
         }
         CoreEvent::Refused { device_id, capability } => emit_capability_changed(app, device_id, capability, false),
+        CoreEvent::Transfer(transfer) => {
+            if transfer.incoming && matches!(transfer.state, TransferState::Done { .. }) {
+                // A janela pode estar fechada na bandeja.
+                if let Err(e) = app.notification().builder().title("Arquivo recebido").body(&transfer.name).show() {
+                    tracing::debug!("notificação não mostrada: {e}");
+                }
+            }
+            emit_file_transfer(app, &transfer);
+        }
         CoreEvent::Message { device_id, message } => match *message {
             Message::ClipboardText { content, .. } => match app.clipboard().write_text(content) {
                 Ok(()) => {

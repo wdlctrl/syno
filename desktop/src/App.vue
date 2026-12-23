@@ -8,7 +8,7 @@ import HomeView from './components/HomeView.vue';
 import PairingDrawer from './components/PairingDrawer.vue';
 import {
   ago, capabilityGroups, capabilityLabel, clock, plain,
-  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type TimelineEntry,
+  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type TimelineEntry, type Transfer,
 } from './api';
 
 const tabs = ['início', 'mensagens', 'recursos', 'arquivos', 'apps', 'ajustes'] as const;
@@ -23,6 +23,7 @@ const capabilities = ref<Record<string, CapabilityStatus>>({});
 const statuses = ref<Record<string, DeviceStatus>>({});
 const refused = ref(new Set<string>());
 const timeline = ref<TimelineEntry[]>([]);
+const transfers = ref<Transfer[]>([]);
 const pairing = ref(false);
 const removing = ref<string | null>(null);
 const toast = ref<{ message: string; error: boolean } | null>(null);
@@ -131,6 +132,41 @@ async function sendText() {
   }
 }
 
+async function sendFiles() {
+  const device = selected.value;
+  if (!device) return;
+  try {
+    const count = await invoke<number>('send_files', { deviceId: device.id });
+    if (count) notify(count === 1 ? 'Arquivo enviado' : `${count} arquivos enviados`);
+  } catch (e) {
+    notify(String(e), true);
+  }
+}
+
+const percent = (t: Transfer) => (t.size ? Math.floor((t.transferred / t.size) * 100) : 100);
+const cancelTransfer = (id: string) => invoke('cancel_transfer', { id });
+
+function transferChanged(t: Transfer) {
+  const index = transfers.value.findIndex((x) => x.id === t.id);
+  if (t.state === 'active') {
+    if (index < 0) transfers.value.push(t);
+    else transfers.value[index] = t;
+    return;
+  }
+  if (index >= 0) transfers.value.splice(index, 1);
+  const peer = nameOf(t.deviceId);
+  if (t.state === 'failed') {
+    record(t.name, `${t.incoming ? 'Não recebido' : 'Não enviado'}: ${t.error}`);
+    // Ao enviar, `sendFiles` já avisa.
+    if (t.incoming) notify(`${t.name}: ${t.error}`, true);
+  } else if (t.incoming) {
+    record(t.name, `Recebido de ${peer}, em ${t.folder}`);
+    notify(`${t.name} recebido`);
+  } else {
+    record(t.name, `Enviado para ${peer}`);
+  }
+}
+
 async function remove(id: string) {
   if (removing.value !== id) {
     removing.value = id;
@@ -200,6 +236,7 @@ onMounted(async () => {
         notify(`${capabilityLabel(payload.capability)} está desligado no outro dispositivo`, true);
       }
     }),
+    listen<Transfer>('file-transfer', (e) => transferChanged(e.payload)),
     listen<string>('clipboard-received', ({ payload: id }) => {
       record('Texto copiado', `Recebido de ${nameOf(id)}`);
       notify('Texto recebido');
@@ -257,6 +294,7 @@ onUnmounted(() => {
         :capabilities="capabilities"
         :timeline="timeline"
         @send-text="sendText"
+        @send-files="sendFiles"
         @toggle="toggle"
       />
 
@@ -287,6 +325,15 @@ onUnmounted(() => {
 
       <div v-else class="empty"><p>{{ tab }} em breve</p></div>
     </div>
+
+    <ul v-if="transfers.length" class="transfers" aria-label="Transferências">
+      <li v-for="t in transfers" :key="t.id">
+        <div class="progress" role="progressbar" :aria-label="t.name" :aria-valuenow="percent(t)"><div :style="{ width: `${percent(t)}%` }"></div></div>
+        <span class="name">{{ t.incoming ? 'recebendo' : 'enviando' }} {{ t.name }}</span>
+        <span>{{ percent(t) }}%</span>
+        <button class="link" :aria-label="`Cancelar ${t.name}`" @click="cancelTransfer(t.id)">cancelar</button>
+      </li>
+    </ul>
 
     <footer>
       <label v-if="selected && (tab === 'início' || tab === 'recursos')">
@@ -322,6 +369,12 @@ nav button.active { color: var(--fg); }
 .device .link { flex: none; padding: 0 12px; }
 dl div { min-height: 44px; padding: 4px 12px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 dd { color: var(--secondary); text-align: right; }
+
+.transfers { max-height: 150px; overflow-y: auto; list-style: none; font: 12px var(--font-mono); }
+.transfers li { position: relative; min-height: 46px; display: flex; align-items: center; gap: 16px; }
+.transfers .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); }
+.progress { position: absolute; inset: 0 0 auto; height: 2px; background: var(--border); }
+.progress div { height: 100%; background: var(--fg); transition: width 0.15s linear; }
 
 footer { min-height: 46px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
 footer label { flex: 1 1 320px; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: var(--field); border: 1px solid var(--border); border-radius: 12px; font: 500 14px var(--font-mono); color: var(--accent-text); }

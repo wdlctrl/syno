@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -65,6 +66,7 @@ import com.wdlctrl.syno.R
 import com.wdlctrl.syno.SynoState
 import com.wdlctrl.syno.ffi.Device
 import com.wdlctrl.syno.ffi.Feature
+import com.wdlctrl.syno.ffi.Transfer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -80,6 +82,8 @@ fun MainScreen(
     onRemove: (String) -> Unit,
     onToggle: (String, Boolean) -> Unit,
     onSendClipboard: () -> Unit,
+    onSendFiles: () -> Unit,
+    onCancelTransfer: (String) -> Unit,
     onOpenPairing: () -> Unit,
     onClosePairing: () -> Unit,
     onPair: (String) -> Unit,
@@ -124,7 +128,8 @@ fun MainScreen(
                     else -> Settings()
                 }
             }
-            BottomBar(state.selected, onOpenPairing, onSendClipboard)
+            state.transfers.forEach { TransferRow(it) { onCancelTransfer(it.id) } }
+            BottomBar(state.selected, onOpenPairing, onSendFiles, onSendClipboard)
         }
 
         PairingSheet(state.pairing, onClosePairing, onPair, onScanQr)
@@ -280,7 +285,25 @@ private fun Settings() {
 }
 
 @Composable
-private fun BottomBar(selected: Device?, onPair: () -> Unit, onSend: () -> Unit) {
+private fun TransferRow(transfer: Transfer, onCancel: () -> Unit) {
+    val done = if (transfer.size == 0uL) 1f else (transfer.transferred.toDouble() / transfer.size.toDouble()).toFloat()
+    Column(Modifier.fillMaxWidth().background(SynoColors.bar)) {
+        Box(Modifier.fillMaxWidth().height(2.dp).background(SynoColors.border)) {
+            Box(Modifier.fillMaxWidth(done.coerceIn(0f, 1f)).height(2.dp).background(SynoColors.fg))
+        }
+        Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${if (transfer.incoming) "recebendo" else "enviando"} ${transfer.name}",
+                style = mono(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            Text("${(done * 100).toInt()}%", style = mono(color = SynoColors.text))
+            Text("cancelar", style = mono(color = SynoColors.accent), modifier = Modifier.clickable(onClick = onCancel).padding(horizontal = 12.dp, vertical = 16.dp))
+        }
+    }
+}
+
+@Composable
+private fun BottomBar(selected: Device?, onPair: () -> Unit, onSendFiles: () -> Unit, onSend: () -> Unit) {
     val connected = selected?.connected == true
     Row(
         Modifier.fillMaxWidth().background(SynoColors.bar).navigationBarsPadding().padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
@@ -293,6 +316,7 @@ private fun BottomBar(selected: Device?, onPair: () -> Unit, onSend: () -> Unit)
             style = mono(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
         SynoIconButton(R.drawable.ic_add, "Parear novo dispositivo", onPair)
+        SynoIconButton(R.drawable.ic_file, "Enviar arquivos", onSendFiles)
         SynoIconButton(R.drawable.ic_clipboard, "Enviar clipboard", onSend)
     }
 }

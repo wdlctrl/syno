@@ -13,6 +13,7 @@ pub mod capability;
 pub mod storage;
 pub mod transport;
 pub mod features;
+pub mod files;
 pub mod pairing;
 mod wire;
 
@@ -23,6 +24,7 @@ pub use capability::*;
 pub use storage::*;
 pub use transport::*;
 pub use features::*;
+pub use files::{FileError, Transfer, TransferState};
 pub use pairing::{PairingError, PairingOffer};
 pub use iroh::EndpointAddr;
 
@@ -54,6 +56,8 @@ pub enum SynoError {
     Crypto(String),
     #[error(transparent)]
     Pairing(#[from] PairingError),
+    #[error(transparent)]
+    File(FileError),
     #[error("Not paired")]
     NotPaired,
     #[error("Not connected")]
@@ -72,6 +76,8 @@ pub struct SynoConfig {
     pub platform: Platform,
     pub os_version: String,
     pub data_dir: String,
+    /// Onde ficam os arquivos recebidos.
+    pub downloads_dir: String,
     pub allowed_capabilities: Vec<Capability>,
     pub enable_mdns: bool,
     /// Tenta manter uma sessão com cada dispositivo pareado.
@@ -85,6 +91,7 @@ impl Default for SynoConfig {
             platform: current_platform(),
             os_version: get_os_version(),
             data_dir: default_data_dir(),
+            downloads_dir: default_downloads_dir(),
             allowed_capabilities: Capability::implemented(),
             enable_mdns: true,
             auto_connect: true,
@@ -148,6 +155,15 @@ fn default_data_dir() -> String {
         .to_string()
 }
 
+fn default_downloads_dir() -> String {
+    dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("syno")
+        .to_string_lossy()
+        .to_string()
+}
+
 /// O que acontece no núcleo, para a interface reagir.
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
@@ -159,6 +175,8 @@ pub enum CoreEvent {
     Message { device_id: Uuid, message: Box<Message> },
     /// O outro lado descartou a mensagem porque o recurso está desligado lá.
     Refused { device_id: Uuid, capability: Capability },
+    /// Um arquivo começou, avançou ou terminou.
+    Transfer(Transfer),
 }
 
 pub struct SynoCore {
@@ -170,6 +188,7 @@ pub struct SynoCore {
     storage: Arc<Storage>,
     feature_manager: Arc<FeatureManager>,
     transport: Arc<TransportManager>,
+    files: Arc<files::FileTransfers>,
     events: broadcast::Sender<CoreEvent>,
 }
 
@@ -189,6 +208,7 @@ impl SynoCore {
             feature_manager.sync_features(device.id).await?;
         }
 
+        let files = Arc::new(files::FileTransfers::new(config.downloads_dir.clone().into(), events.clone()));
         let transport = Arc::new(TransportManager::new(
             config.clone(),
             identity.clone(),
@@ -196,6 +216,7 @@ impl SynoCore {
             session_manager.clone(),
             capability_matrix.clone(),
             feature_manager.clone(),
+            files.clone(),
             events.clone(),
         ));
 
@@ -208,6 +229,7 @@ impl SynoCore {
             storage,
             feature_manager,
             transport,
+            files,
             events,
         });
 
@@ -329,6 +351,21 @@ impl SynoCore {
             }
         }
         Ok(())
+    }
+
+    /// Conecta se preciso e só retorna quando o outro lado gravou o arquivo.
+    /// O andamento sai em `CoreEvent::Transfer`.
+    pub async fn send_file(&self, device_id: Uuid, name: &str, file: std::fs::File) -> Result<()> {
+        if !self.transport.is_active(device_id, Capability::FileTransfer).await {
+            return Err(SynoError::PermissionDenied("o envio de arquivos está desligado neste dispositivo".into()));
+        }
+        self.connect_device(device_id).await?;
+        let session = self.session_manager.get_session(device_id).await.ok_or(SynoError::NotConnected)?;
+        self.files.send(session.connection(), device_id, name, file).await
+    }
+
+    pub fn cancel_transfer(&self, id: Uuid) {
+        self.files.cancel(id);
     }
 
     /// Avisa que o Wi-Fi mudou; no Android o sistema não deixa detectar sozinho.

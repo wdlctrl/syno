@@ -23,6 +23,10 @@ class MainActivity : ComponentActivity() {
         result.contents?.let { syno.pair(it) }
     }
 
+    private val pickFiles = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isNotEmpty()) syno.sendFiles(uris)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val transparent = android.graphics.Color.TRANSPARENT
@@ -40,6 +44,8 @@ class MainActivity : ComponentActivity() {
                     onRemove = { syno.remove(it) },
                     onToggle = { key, enabled -> syno.setFeature(key, enabled) },
                     onSendClipboard = ::sendClipboard,
+                    onSendFiles = { pickFiles.launch("*/*") },
+                    onCancelTransfer = { syno.cancelTransfer(it) },
                     onOpenPairing = { syno.openPairing() },
                     onClosePairing = { syno.closePairing() },
                     onPair = { syno.pair(it) },

@@ -61,6 +61,10 @@ impl Session {
         })
     }
 
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
     pub fn is_open(&self) -> bool {
         self.connection.close_reason().is_none()
     }

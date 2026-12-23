@@ -57,7 +57,7 @@ pub enum Capability {
 impl Capability {
     /// Recursos que já funcionam de ponta a ponta. Só estes são anunciados.
     pub fn implemented() -> Vec<Self> {
-        vec![Self::Pairing, Self::ClipboardText, Self::Battery]
+        vec![Self::Pairing, Self::ClipboardText, Self::Battery, Self::FileTransfer]
     }
 
     pub fn all() -> Vec<Capability> {
@@ -213,12 +213,7 @@ pub enum Message {
     ClipboardHistoryResponse { items: Vec<ClipboardItem> },
 
     // Files
-    FileTransferStart { transfer_id: Uuid, name: String, size: u64, mime: String },
-    FileTransferChunk { transfer_id: Uuid, offset: u64, data: Vec<u8> },
-    FileTransferEnd { transfer_id: Uuid, sha256: Vec<u8> },
-    FileTransferCancel { transfer_id: Uuid },
-    FileTransferPause { transfer_id: Uuid },
-    FileTransferResume { transfer_id: Uuid },
+    // O conteúdo dos arquivos vai em streams próprias: ver `syno-core/src/files.rs`.
     FileListRequest { path: String, recursive: bool },
     FileListResponse { entries: Vec<FileEntry> },
     FileDownloadRequest { path: String },

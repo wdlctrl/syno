@@ -1,6 +1,7 @@
 use tauri::{State, AppHandle, Manager};
 use syno_core::SynoCore;
 use syno_protocol::{DeviceInfo, Capability, Message, ClipboardItem, FileEntry, Notification, Conversation, MessageAttachment};
+use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 use std::sync::Arc;
 use crate::{AppState, StatusSnapshot};
@@ -95,36 +96,29 @@ pub async fn download_file(state: State<'_, AppState>, device_id: Uuid, path: St
     state.core.send_message(device_id, message).await.map_err(|e| e.to_string())
 }
 
+/// Abre o seletor do sistema e envia o que for escolhido, um arquivo por vez.
+/// Devolve quantos foram; 0 se nada foi escolhido. O andamento sai em `file-transfer`.
 #[tauri::command]
-pub async fn upload_file(state: State<'_, AppState>, device_id: Uuid, path: String, data: Vec<u8>) -> Result<(), String> {
-    let transfer_id = Uuid::new_v4();
-    let mime = mime_guess::from_path(&path).first_or_octet_stream().to_string();
-    
-    let start = Message::FileTransferStart {
-        transfer_id,
-        name: std::path::Path::new(&path).file_name().unwrap().to_string_lossy().to_string(),
-        size: data.len() as u64,
-        mime,
-    };
-    state.core.send_message(device_id, start).await.map_err(|e| e.to_string())?;
-
-    let chunk_size = 64 * 1024;
-    for (offset, chunk) in data.chunks(chunk_size).enumerate() {
-        let chunk_msg = Message::FileTransferChunk {
-            transfer_id,
-            offset: (offset * chunk_size) as u64,
-            data: chunk.to_vec(),
-        };
-        state.core.send_message(device_id, chunk_msg).await.map_err(|e| e.to_string())?;
+pub async fn send_files(app: AppHandle, state: State<'_, AppState>, device_id: Uuid) -> Result<usize, String> {
+    let (chosen, choice) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_title("Enviar arquivos").pick_files(move |files| {
+        let _ = chosen.send(files);
+    });
+    let files = choice.await.ok().flatten().unwrap_or_default();
+    let count = files.len();
+    for file in files {
+        let path = file.into_path().map_err(|e| e.to_string())?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let file = std::fs::File::open(&path).map_err(|e| format!("{name}: {e}"))?;
+        state.core.send_file(device_id, &name, file).await.map_err(|e| format!("{name}: {e}"))?;
     }
+    Ok(count)
+}
 
-    use sha2::{Sha256, Digest};
-    let mut hasher = Sha256::new();
-    hasher.update(&data);
-    let sha256 = hasher.finalize().to_vec();
-
-    let end = Message::FileTransferEnd { transfer_id, sha256 };
-    state.core.send_message(device_id, end).await.map_err(|e| e.to_string())
+#[tauri::command]
+pub async fn cancel_transfer(state: State<'_, AppState>, id: Uuid) -> Result<(), String> {
+    state.core.cancel_transfer(id);
+    Ok(())
 }
 
 #[tauri::command]

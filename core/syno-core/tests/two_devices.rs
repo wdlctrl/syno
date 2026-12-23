@@ -19,6 +19,7 @@ async fn device_with(name: &str, dir: &TempDir, enable_mdns: bool) -> Arc<SynoCo
         device_name: name.into(),
         platform: Platform::Linux,
         data_dir: dir.path().to_string_lossy().into_owned(),
+        downloads_dir: dir.path().join("recebidos").to_string_lossy().into_owned(),
         allowed_capabilities: Capability::implemented(),
         enable_mdns,
         auto_connect: false,
@@ -242,6 +243,124 @@ async fn status_is_requested_and_published_only_while_enabled() {
     phone.broadcast(Message::DeviceStatus(status)).await;
     phone.confirm_delivery(pc_id, WAIT).await.unwrap();
     assert!(!std::iter::from_fn(|| at_pc.try_recv().ok()).any(|e| matches!(e, CoreEvent::Message { .. })));
+}
+
+/// Dois dispositivos pareados e com o envio de arquivos ligado: (a, b, id de a, id de b).
+async fn pair_with_files(da: &TempDir, db: &TempDir) -> (Arc<SynoCore>, Arc<SynoCore>, uuid::Uuid, uuid::Uuid) {
+    let (a, b) = (device("a", da).await, device("b", db).await);
+    let a_id = pair(&a, &b).await.id;
+    let b_id = a.get_paired_devices().await.unwrap()[0].id;
+    a.toggle_feature(b_id, Capability::FileTransfer, true).await.unwrap();
+    b.toggle_feature(a_id, Capability::FileTransfer, true).await.unwrap();
+    (a, b, a_id, b_id)
+}
+
+fn file_with(dir: &TempDir, name: &str, content: &[u8]) -> std::fs::File {
+    let path = dir.path().join(name);
+    std::fs::write(&path, content).unwrap();
+    std::fs::File::open(path).unwrap()
+}
+
+fn received(dir: &TempDir) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(dir.path().join("recebidos")).into_iter().flatten()
+        .map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+async fn next_transfer(events: &mut Receiver<CoreEvent>, wanted: impl Fn(&Transfer) -> bool) -> Transfer {
+    timeout(WAIT, async {
+        loop {
+            if let CoreEvent::Transfer(t) = events.recv().await.unwrap() {
+                if wanted(&t) {
+                    return t;
+                }
+            }
+        }
+    })
+    .await
+    .expect("transferência não avançou")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sends_files_both_ways_while_text_keeps_flowing() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b, a_id, b_id) = pair_with_files(&da, &db).await;
+    let (mut ea, mut eb) = (a.subscribe(), b.subscribe());
+    let big: Vec<u8> = (0..30_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+
+    let file = file_with(&da, "vídeo.mp4", &big);
+    let (sent, texted) = tokio::join!(a.send_file(b_id, "vídeo.mp4", file), a.deliver(b_id, text("no meio"), WAIT));
+    sent.unwrap();
+    texted.unwrap();
+    let done = next_transfer(&mut eb, |t| t.state != TransferState::Active).await;
+    let TransferState::Done { path: Some(path) } = done.state else { panic!("{:?}", done.state) };
+    assert!(done.incoming && done.transferred == big.len() as u64);
+    assert!(std::fs::read(path).unwrap() == big, "conteúdo diferente");
+
+    b.send_file(a_id, "vazio.txt", file_with(&db, "vazio.txt", b"")).await.unwrap();
+    assert!(next_transfer(&mut ea, |t| t.incoming && t.state != TransferState::Active).await.size == 0);
+    assert_eq!(received(&da), ["vazio.txt"]);
+
+    a.send_file(b_id, "../../vídeo.mp4", file_with(&da, "x", b"outro")).await.unwrap();
+    assert_eq!(received(&db), ["vídeo (1).mp4", "vídeo.mp4"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_need_the_feature_on_both_sides() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b, a_id, b_id) = pair_with_files(&da, &db).await;
+
+    b.toggle_feature(a_id, Capability::FileTransfer, false).await.unwrap();
+    let e = a.send_file(b_id, "a.txt", file_with(&da, "a.txt", b"oi")).await.unwrap_err();
+    assert!(matches!(e, SynoError::File(FileError::Disabled)), "{e}");
+
+    a.toggle_feature(b_id, Capability::FileTransfer, false).await.unwrap();
+    let e = a.send_file(b_id, "a.txt", file_with(&da, "a.txt", b"oi")).await.unwrap_err();
+    assert!(matches!(e, SynoError::PermissionDenied(_)), "{e}");
+    assert!(received(&db).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn either_side_can_cancel_and_nothing_is_left_behind() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b, _, b_id) = pair_with_files(&da, &db).await;
+    // Esparso: grande o bastante para dar tempo de cancelar.
+    let file = std::fs::File::create(da.path().join("enorme")).unwrap();
+    file.set_len(20_000_000_000).unwrap();
+
+    for canceller in [&a, &b] {
+        let mut events = canceller.subscribe();
+        let file = std::fs::File::open(da.path().join("enorme")).unwrap();
+        let sender = a.clone();
+        let sending = tokio::spawn(async move { sender.send_file(b_id, "enorme", file).await });
+        let t = next_transfer(&mut events, |t| t.transferred > 0).await;
+        canceller.cancel_transfer(t.id);
+        let e = timeout(WAIT, sending).await.unwrap().unwrap().unwrap_err();
+        assert!(matches!(e, SynoError::File(FileError::Cancelled)), "{e}");
+        next_transfer(&mut events, |t| t.state == TransferState::Failed(FileError::Cancelled)).await;
+        timeout(WAIT, async {
+            while !received(&db).is_empty() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }).await.expect("sobrou arquivo parcial");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn losing_the_connection_fails_the_transfer() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, b, a_id, b_id) = pair_with_files(&da, &db).await;
+    let file = std::fs::File::create_new(da.path().join("enorme")).unwrap();
+    file.set_len(20_000_000_000).unwrap();
+    let mut events = b.subscribe();
+    let sender = a.clone();
+    let file = std::fs::File::open(da.path().join("enorme")).unwrap();
+    let sending = tokio::spawn(async move { sender.send_file(b_id, "enorme", file).await });
+    next_transfer(&mut events, |t| t.transferred > 0).await;
+    b.session_manager().close_session(a_id, 0, "teste").await;
+    let e = timeout(WAIT, sending).await.unwrap().unwrap().unwrap_err();
+    assert!(matches!(e, SynoError::File(FileError::Disconnected)), "{e}");
 }
 
 /// Precisa de uma rede com multicast.

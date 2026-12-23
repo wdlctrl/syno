@@ -3,6 +3,7 @@
 //! Sem relay, sem DNS público e sem abrir portas no roteador. Os dispositivos
 //! se encontram por mDNS, ou pelos endereços contidos no QR code.
 
+use crate::files::FileTransfers;
 use crate::pairing::*;
 use crate::session::*;
 use crate::wire::{read_frame, write_frame};
@@ -56,6 +57,7 @@ pub struct TransportManager {
     sessions: Arc<SessionManager>,
     capabilities: Arc<CapabilityMatrix>,
     features: Arc<FeatureManager>,
+    files: Arc<FileTransfers>,
     events: broadcast::Sender<CoreEvent>,
     net: RwLock<Option<Net>>,
     pairing: Mutex<Option<PairingWindow>>,
@@ -71,6 +73,7 @@ impl TransportManager {
         sessions: Arc<SessionManager>,
         capabilities: Arc<CapabilityMatrix>,
         features: Arc<FeatureManager>,
+        files: Arc<FileTransfers>,
         events: broadcast::Sender<CoreEvent>,
     ) -> Self {
         Self {
@@ -80,6 +83,7 @@ impl TransportManager {
             sessions,
             capabilities,
             features,
+            files,
             events,
             net: RwLock::new(None),
             pairing: Mutex::new(None),
@@ -480,6 +484,7 @@ impl TransportManager {
         if !self.sessions.register(our_id, session.clone()).await {
             return Ok(());
         }
+        tokio::spawn(self.clone().accept_files(session.clone()));
         let this = self.clone();
         tokio::spawn(async move {
             loop {
@@ -498,6 +503,19 @@ impl TransportManager {
             this.sessions.unregister(&session).await;
         });
         Ok(())
+    }
+
+    /// Depois da stream de mensagens, cada stream aberta pelo outro lado é um arquivo.
+    async fn accept_files(self: Arc<Self>, session: Arc<Session>) {
+        while let Ok((send, recv)) = session.connection().accept_bi().await {
+            let (this, device_id) = (self.clone(), session.device_id);
+            tokio::spawn(async move {
+                let allowed = this.is_active(device_id, Capability::FileTransfer).await;
+                if let Err(e) = this.files.receive(send, recv, device_id, allowed).await {
+                    tracing::debug!("recebimento encerrado: {e}");
+                }
+            });
+        }
     }
 
     async fn handle_message(&self, session: &Session, message: Message) -> Result<()> {

@@ -16,7 +16,7 @@ const props = defineProps<{
   timeline: TimelineEntry[];
 }>();
 
-const emit = defineEmits<{ sendText: []; toggle: [key: string, enabled: boolean] }>();
+const emit = defineEmits<{ sendText: []; sendFiles: []; toggle: [key: string, enabled: boolean] }>();
 
 const usedPercent = computed(() => {
   const s = props.status;
@@ -45,8 +45,20 @@ const missing = computed(() => {
 
 const canSend = computed(() => props.online && !!props.capabilities.ClipboardText?.enabled);
 
+const files = computed(() => props.capabilities.FileTransfer);
+const filesHint = computed(() => {
+  if (!files.value) return '';
+  if (!files.value.available) return 'atualize o telefone';
+  return files.value.enabled ? '' : 'ligar';
+});
+const filesReady = computed(() => !!files.value?.available && (props.online || !files.value.enabled));
+
+function filesClicked() {
+  if (files.value?.enabled) emit('sendFiles');
+  else emit('toggle', 'FileTransfer', true);
+}
+
 const shortcuts = [
-  { label: 'Enviar arquivos', icon: 'M14 3H6v18h12V7zM14 3v4h4M12 17v-6M9.5 13.5L12 11l2.5 2.5' },
   { label: 'Espelhar tela', icon: 'M3 5h18v11H3zM8 20h8M12 16v4' },
   { label: 'Tocar telefone', icon: 'M6 10a6 6 0 0112 0v5l2 2H4l2-2zM10 20h4' },
 ];
@@ -100,6 +112,10 @@ const controls = [
         <button class="shortcut send" :disabled="!canSend" @click="emit('sendText')">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6v3H9zM15 5h3v16H6V5h3M12 17v-6M9.5 13.5L12 11l2.5 2.5" /></svg>
           Enviar texto copiado
+        </button>
+        <button class="shortcut" :disabled="!filesReady" @click="filesClicked">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6v18h12V7zM14 3v4h4M12 17v-6M9.5 13.5L12 11l2.5 2.5" /></svg>
+          <span>Enviar arquivos<small v-if="filesHint" class="mono" :class="{ on: filesHint === 'ligar' }">{{ filesHint }}</small></span>
         </button>
         <button v-for="s in shortcuts" :key="s.label" class="shortcut" disabled>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="s.icon" /></svg>
@@ -162,7 +178,9 @@ h1 + p { margin-top: 6px; }
 .shortcut:disabled { color: var(--secondary); }
 .shortcut.send { background: var(--fg); color: #000; }
 .shortcut.send:disabled { opacity: 0.4; }
+
 .shortcut small { display: block; margin-top: 2px; font-weight: 400; color: var(--soft-text); }
+.shortcut small.on { color: var(--accent-text); }
 
 .controls { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
 .controls button { min-height: 68px; padding: 8px 2px; border-radius: 12px; background: var(--fill); color: var(--soft-text); display: flex; flex-direction: column; align-items: center; justify-content: space-between; font: 11px var(--font-mono); }
@@ -170,5 +188,6 @@ h1 + p { margin-top: 6px; }
 ol { list-style: none; }
 li { display: flex; gap: 14px; padding: 10px 0; }
 time { flex: none; width: 40px; padding-top: 2px; color: var(--soft-text); }
+li p { overflow-wrap: anywhere; }
 .info { font-size: 13px; color: var(--secondary); }
 </style>

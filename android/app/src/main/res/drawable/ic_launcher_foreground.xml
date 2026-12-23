@@ -1,5 +1,9 @@
+<!-- Dentro da zona segura do ícone adaptável. Fonte: marca/syno-simbolo.svg -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M42 40l16 14-16 14M61 70h13" android:strokeColor="#FF10B981" android:strokeWidth="6.5"
-        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <group android:scaleX="0.82" android:scaleY="0.82" android:translateX="13" android:translateY="13">
+        <path android:pathData="M67,28.5H47.5A13,13 0 0 0 34.5,41.5V48M33,71.5H52.5A13,13 0 0 0 65.5,58.5V52"
+            android:strokeColor="#FFF2F2F2" android:strokeWidth="7" />
+        <path android:pathData="M43.5,50a6.5,6.5 0 1 0 13,0a6.5,6.5 0 1 0 -13,0" android:fillColor="#FFFF5500" />
+    </group>
 </vector>

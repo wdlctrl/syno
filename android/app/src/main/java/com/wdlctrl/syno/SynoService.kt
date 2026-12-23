@@ -92,7 +92,7 @@ class SynoService : Service() {
             PendingIntent.getActivity(this, id, view, PendingIntent.FLAG_IMMUTABLE)
         }
         val notification = NotificationCompat.Builder(this, FILES_CHANNEL)
-            .setSmallIcon(R.drawable.ic_file)
+            .setSmallIcon(R.drawable.ic_syno)
             .setContentTitle(file.name)
             .setContentText(if (open == null) "recebido, na pasta do syno" else "recebido, em Downloads/syno")
             .setContentIntent(open)
@@ -128,7 +128,7 @@ class SynoService : Service() {
             this, 0, Intent(this, SynoService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_clipboard)
+            .setSmallIcon(R.drawable.ic_syno)
             .setContentTitle("syno")
             .setContentText(text)
             .setContentIntent(open)

@@ -1,0 +1,9 @@
+<!-- O símbolo em uma cor, para notificações. Fonte: marca/syno-simbolo.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <group android:scaleX="0.42" android:scaleY="0.42" android:translateX="-9" android:translateY="-9">
+        <path android:pathData="M67,28.5H47.5A13,13 0 0 0 34.5,41.5V48M33,71.5H52.5A13,13 0 0 0 65.5,58.5V52"
+            android:strokeColor="#FFFFFFFF" android:strokeWidth="7" />
+        <path android:pathData="M43.5,50a6.5,6.5 0 1 0 13,0a6.5,6.5 0 1 0 -13,0" android:fillColor="#FFFFFFFF" />
+    </group>
+</vector>

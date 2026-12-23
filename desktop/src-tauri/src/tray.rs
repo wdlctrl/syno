@@ -10,7 +10,7 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&show, &pair, &separator, &settings, &quit])?;
 
     TrayIconBuilder::new()
-        .icon(app.default_window_icon().unwrap().clone())
+        .icon(tauri::include_image!("icons/tray.png"))
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => {

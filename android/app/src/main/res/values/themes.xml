@@ -2,7 +2,7 @@
 <resources>
     <style name="Theme.Syno" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg_pure</item>
-        <item name="android:colorAccent">@color/accent_emerald</item>
+        <item name="android:colorAccent">@color/accent_orange</item>
     </style>
 
     <style name="Theme.Syno.Transparent">

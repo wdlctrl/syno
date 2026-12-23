@@ -54,7 +54,7 @@ Working between PCs and Android on the same network: pairing by code or QR, reco
 
 ### Desktop (Tauri 2)
 - **Frontend**: Vue 3 + TypeScript + Vite
-- **UI**: Custom CSS matching akoue player design (JetBrains Mono + Inter, OLED black, emerald accents)
+- **UI**: Custom CSS matching akoue player design (JetBrains Mono + Inter, OLED black, orange accents)
 - **Patterns**: Panorama navigation (Zune Metro style), home dashboard, bottom drawers, `>` filter
 
 ### Android (Kotlin + Compose)
@@ -151,7 +151,7 @@ Gradle cross-compiles the core and generates the UniFFI bindings on every build.
 
 Both platforms share the same design language from akoue player:
 
-- **Colors**: Pure black (`#000000`) background, `#0C0C0E` surface, emerald `#10B981` accent
+- **Colors**: Pure black (`#000000`) background, `#0C0C0E` surface, orange `#FF5500` accent (`#FF7733` for small text on desktop)
 - **Typography**: JetBrains Mono (technical/console), Inter (body)
 - **Navigation**: Panorama (Zune Metro) horizontal tabs with oversized titles
 - **Interactions**: Swipe-to-reveal actions, bottom drawers, tactile sliders

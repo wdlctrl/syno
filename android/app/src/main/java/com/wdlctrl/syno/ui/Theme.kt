@@ -25,9 +25,9 @@ object SynoColors {
     val muted = Color(0xFF71717A)
     val text = Color(0xFFF4F4F5)
     val fg = Color(0xFFFFFFFF)
-    val accent = Color(0xFF10B981)
-    val accentBg = Color(0xFF052E16)
-    val accentBorder = Color(0xFF064E20)
+    val accent = Color(0xFFFF5500)
+    val accentBg = Color(0xFF2E1405)
+    val accentBorder = Color(0xFF4E2408)
     val dangerText = Color(0xFFF87171)
 }
 

@@ -31,7 +31,7 @@ const batteryText = computed(() => {
 
 const batteryColor = computed(() => {
   if (!props.online) return 'var(--border)';
-  return props.status!.battery_level <= 20 && !props.status!.charging ? '#b91c1c' : '#047857';
+  return props.status!.battery_level <= 20 && !props.status!.charging ? '#991b1b' : '#cc4400';
 });
 
 const battery = computed(() => props.capabilities.Battery);

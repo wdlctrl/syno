@@ -178,9 +178,9 @@ cargo test -p syno-core                             # automated tests
 
 ## License
 
-- Core libraries: MPL-2.0
-- Desktop & Android apps: GPL-3.0-or-later with app store exception
-- Protocol spec & docs: CC BY 4.0
+- Core libraries (`core/`): [MPL-2.0](core/LICENSE)
+- Desktop & Android apps: [GPL-3.0-or-later](LICENSE) with an [app store exception](LICENSE-EXCEPTION.md)
+- Protocol spec & docs: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 ## Contributing
 

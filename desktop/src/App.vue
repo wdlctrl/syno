@@ -25,6 +25,8 @@ const refused = ref(new Set<string>());
 const timeline = ref<TimelineEntry[]>([]);
 const transfers = ref<Transfer[]>([]);
 const pairing = ref(false);
+/** `null`: não dá para ligar nesta versão. */
+const autostart = ref<boolean | null>(null);
 const removing = ref<string | null>(null);
 const toast = ref<{ message: string; error: boolean } | null>(null);
 const now = ref(Date.now());
@@ -183,6 +185,16 @@ async function remove(id: string) {
   }
 }
 
+async function toggleAutostart() {
+  const enabled = !autostart.value;
+  try {
+    await invoke('set_autostart', { enabled });
+    autostart.value = enabled;
+  } catch (e) {
+    notify(String(e), true);
+  }
+}
+
 async function paired(device: DeviceInfo) {
   pairing.value = false;
   selectedId.value = device.id;
@@ -244,6 +256,7 @@ onMounted(async () => {
   ]));
   connected.value = new Set(await invoke<string[]>('get_connected_devices'));
   await loadDevices();
+  autostart.value = await invoke<boolean | null>('get_autostart').catch(() => null);
 });
 
 onUnmounted(() => {
@@ -309,6 +322,12 @@ onUnmounted(() => {
               <button class="link" :class="{ danger: removing === d.id }" :aria-label="`Remover ${d.name}`" @click="remove(d.id)" @blur="removing = null">{{ removing === d.id ? 'confirmar' : 'remover' }}</button>
             </div>
             <button class="row" @click="pairing = true"><span>Parear dispositivo</span><span class="mono">código ou qr</span></button>
+          </section>
+          <section>
+            <h2 class="mono soft">neste pc</h2>
+            <button class="row" :class="{ on: autostart }" role="switch" :aria-checked="!!autostart" :disabled="autostart === null" @click="toggleAutostart">
+              <span>Abrir com o computador</span><span class="mono">{{ autostart === null ? 'só no app instalado' : autostart ? 'ligado, na bandeja' : 'desligado' }}</span>
+            </button>
           </section>
           <section>
             <h2 class="mono soft">privacidade</h2>

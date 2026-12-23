@@ -32,6 +32,9 @@ struct AppState {
     statuses: Statuses,
 }
 
+/// Passado pela abertura automática: o app começa só na bandeja.
+const HIDDEN_ARG: &str = "--hidden";
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
@@ -53,13 +56,17 @@ async fn main() {
 
     tauri::Builder::default()
         // Precisa ser o primeiro: abrir o syno de novo só mostra a janela que já existe.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|a| a == HIDDEN_ARG) {
+                return;
+            }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
         }))
+        .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN_ARG).build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
@@ -86,6 +93,11 @@ async fn main() {
                 tracing::warn!("atalho global indisponível: {e}");
             }
             start_event_listener(app.handle().clone(), core, statuses);
+            if !std::env::args().any(|a| a == HIDDEN_ARG) {
+                if let Some(window) = app.get_webview_window("main") {
+                    window.show()?;
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -116,6 +128,8 @@ async fn main() {
             get_device_status,
             request_device_status,
             open_command_palette,
+            get_autostart,
+            set_autostart,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

@@ -1,6 +1,7 @@
 use tauri::{State, AppHandle, Manager};
 use syno_core::SynoCore;
 use syno_protocol::{DeviceInfo, Capability, Message, ClipboardItem, FileEntry, Notification, Conversation, MessageAttachment};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 use std::sync::Arc;
@@ -236,4 +237,22 @@ pub async fn open_command_palette(app: AppHandle) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// `None` na versão de desenvolvimento: ela depende do Vite e não abre sozinha.
+#[tauri::command]
+pub async fn get_autostart(app: AppHandle) -> Result<Option<bool>, String> {
+    if cfg!(debug_assertions) {
+        return Ok(None);
+    }
+    app.autolaunch().is_enabled().map(Some).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    if cfg!(debug_assertions) {
+        return Err("Só funciona no syno instalado".into());
+    }
+    let autostart = app.autolaunch();
+    if enabled { autostart.enable() } else { autostart.disable() }.map_err(|e| e.to_string())
 }

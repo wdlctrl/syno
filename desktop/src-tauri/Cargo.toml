@@ -2,6 +2,7 @@
 name = "syno-desktop"
 version = "0.1.0"
 edition = "2021"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 tauri = { version = "2.0", features = [
@@ -26,6 +27,7 @@ mime = { workspace = true }
 url = { workspace = true }
 hostname = { workspace = true }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+tauri-plugin-autostart = "2.0"
 tauri-plugin-clipboard-manager = "2.0"
 tauri-plugin-dialog = "2.0"
 tauri-plugin-fs = "2.0"

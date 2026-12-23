@@ -26,10 +26,10 @@ Esforço: **P** pequeno, **M** médio, **G** grande. É uma comparação entre o
 Para usar o syno todo dia sem o `tauri dev`.
 
 - [x] **P** Juntar `icone-novo` no `main`
-- [ ] **P** Gerar e instalar o `.deb`, conferindo o ícone na dock e na bandeja do Pop!_OS
+- [x] **P** Gerar e instalar o `.deb`, conferindo o ícone na dock e na bandeja do Pop!_OS
 - [ ] **P** Abrir junto com o computador
 - [x] **P** Trocar o destaque verde pelo laranja da suite, no desktop e no Android
-- [ ] **P** Criar os arquivos `LICENSE` e `CONTRIBUTING.md`, que o README cita e não existem
+- [x] **P** Criar os arquivos de licença e o `CONTRIBUTING.md`
 
 **Pronta quando:** o syno abre pelo menu, com o ícone certo, e conecta sozinho depois de reiniciar o PC.
 

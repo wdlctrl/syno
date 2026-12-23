@@ -121,6 +121,8 @@ async fn main() {
             get_connected_devices,
             get_paired_devices,
             remove_device,
+            get_timeline,
+            clear_timeline,
             toggle_feature,
             send_clipboard_text,
             send_clipboard_image,

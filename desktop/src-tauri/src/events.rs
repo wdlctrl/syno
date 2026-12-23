@@ -1,5 +1,5 @@
 use tauri::{AppHandle, Emitter};
-use syno_core::{CoreEvent, SynoCore, Transfer, TransferState};
+use syno_core::{Activity, CoreEvent, SynoCore, Transfer, TransferState};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::broadcast::error::RecvError;
@@ -112,7 +112,9 @@ pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statu
                             }
                         });
                     }
-                    forward(&app, &statuses, &notifications, &players, event);
+                    if let Some((device_id, activity)) = forward(&app, &statuses, &notifications, &players, event) {
+                        record(&app, &core, device_id, activity).await;
+                    }
                 }
                 Err(RecvError::Lagged(n)) => tracing::warn!("{n} eventos perdidos"),
                 Err(RecvError::Closed) => break,
@@ -121,7 +123,20 @@ pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statu
     });
 }
 
-fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, players: &Players, event: CoreEvent) {
+/// Guarda na linha do tempo e atualiza a interface.
+pub async fn record(app: &AppHandle, core: &SynoCore, device_id: Uuid, activity: Activity) {
+    if let Err(e) = core.record(device_id, activity).await {
+        tracing::warn!("linha do tempo não gravada: {e}");
+    }
+    emit_timeline(app, core).await;
+}
+
+pub async fn emit_timeline(app: &AppHandle, core: &SynoCore) {
+    let _ = app.emit("timeline", core.timeline().await);
+}
+
+/// Devolve o que deve entrar na linha do tempo.
+fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, players: &Players, event: CoreEvent) -> Option<(Uuid, Activity)> {
     match event {
         CoreEvent::Paired { device } => emit_device_paired(app, &device),
         CoreEvent::PairingLocked => {
@@ -129,10 +144,12 @@ fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, 
         }
         CoreEvent::Connected { device_id } => {
             let _ = app.emit("device-connected", device_id);
+            return Some((device_id, Activity::Connected));
         }
         CoreEvent::Disconnected { device_id } => {
             players.forget(device_id);
             let _ = app.emit("device-disconnected", device_id);
+            return Some((device_id, Activity::Disconnected));
         }
         CoreEvent::Refused { device_id, capability } => {
             if capability == Capability::Notifications {
@@ -151,11 +168,13 @@ fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, 
                 }
             }
             emit_file_transfer(app, &transfer);
+            return finished(&transfer).map(|activity| (transfer.device_id, activity));
         }
         CoreEvent::Message { device_id, message } => match *message {
             Message::ClipboardText { content, .. } => match app.clipboard().write_text(content) {
                 Ok(()) => {
                     let _ = app.emit("clipboard-received", device_id);
+                    return Some((device_id, Activity::TextReceived));
                 }
                 Err(e) => tracing::warn!("não foi possível gravar o clipboard: {e}"),
             },
@@ -179,5 +198,19 @@ fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, 
             Message::NotificationRemoved { id } => notifications.remove(app, device_id, &id),
             _ => {}
         },
+    }
+    None
+}
+
+fn finished(transfer: &Transfer) -> Option<Activity> {
+    let name = transfer.name.clone();
+    match &transfer.state {
+        TransferState::Active | TransferState::Waiting => None,
+        TransferState::Done { path } if transfer.incoming => Some(Activity::FileReceived {
+            name,
+            folder: path.as_ref().and_then(|p| p.parent()).map(|p| p.display().to_string()),
+        }),
+        TransferState::Done { .. } => Some(Activity::FileSent { name }),
+        TransferState::Failed(e) => Some(Activity::FileFailed { name, incoming: transfer.incoming, error: e.to_string() }),
     }
 }

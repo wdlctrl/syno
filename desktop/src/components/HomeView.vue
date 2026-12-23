@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import MediaPlayer from './MediaPlayer.vue';
 import NotificationsCard from './NotificationsCard.vue';
+import TimelineCard from './TimelineCard.vue';
 import {
   celsius, memoryGb, storageGb, wifiLabel,
   type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer as Player, type PhoneControls, type PhoneNotifications, type TimelineEntry,
@@ -16,6 +17,7 @@ const props = defineProps<{
   refused: string[];
   capabilities: Record<string, CapabilityStatus>;
   timeline: TimelineEntry[];
+  nameOf: (id: string) => string;
   notifications: PhoneNotifications | null;
   player: Player | null;
   controls: PhoneControls | null;
@@ -23,7 +25,7 @@ const props = defineProps<{
   now: number;
 }>();
 
-const emit = defineEmits<{ sendText: []; sendFiles: []; toggle: [key: string, enabled: boolean]; error: [message: string]; ring: [on: boolean]; control: [change: { Silent: boolean } | { Torch: boolean }] }>();
+const emit = defineEmits<{ clearTimeline: []; sendText: []; sendFiles: []; toggle: [key: string, enabled: boolean]; error: [message: string]; ring: [on: boolean]; control: [change: { Silent: boolean } | { Torch: boolean }] }>();
 
 const usedPercent = computed(() => {
   const s = props.status;
@@ -183,13 +185,7 @@ const controlsMessage = computed(() => {
         <p v-if="controlsMessage" class="soft controls-message">{{ controlsMessage }}</p>
         <button v-if="controlling?.available && !controlling.enabled" class="link" @click="emit('toggle', 'PhoneControls', true)">ligar</button>
       </section>
-      <section class="card grow">
-        <h2 class="mono soft">linha do tempo</h2>
-        <ol v-if="timeline.length">
-          <li v-for="(e, i) in timeline" :key="i"><time class="mono">{{ e.time }}</time><div><p>{{ e.what }}</p><p class="info">{{ e.info }}</p></div></li>
-        </ol>
-        <p v-else class="soon">nada desde que o app abriu</p>
-      </section>
+      <TimelineCard class="grow" :entries="timeline" :name-of="nameOf" :now="now" @clear="emit('clearTimeline')" />
     </div>
   </main>
 </template>
@@ -201,7 +197,6 @@ const controlsMessage = computed(() => {
 .side-column { flex: 1 1 330px; }
 .card { padding: 16px 20px; border-radius: 16px; background: var(--surface); }
 .grow { flex: 1; }
-.soon { margin-top: 10px; font-size: 20px; font-weight: 300; letter-spacing: -0.02em; color: var(--muted); }
 .dim { opacity: 0.55; }
 .split { display: flex; justify-content: space-between; gap: 12px; }
 
@@ -234,10 +229,4 @@ h1 + p { margin-top: 6px; }
 .controls button[aria-pressed='true'], .shortcut.ringing { background: var(--accent); color: #000; }
 .shortcut.ringing small { color: #000; }
 .controls-message { margin-top: 10px; }
-
-ol { list-style: none; }
-li { display: flex; gap: 14px; padding: 10px 0; }
-time { flex: none; width: 40px; padding-top: 2px; color: var(--soft-text); }
-li p { overflow-wrap: anywhere; }
-.info { font-size: 13px; color: var(--secondary); }
 </style>

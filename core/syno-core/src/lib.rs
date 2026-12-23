@@ -11,6 +11,7 @@ pub mod trust;
 pub mod session;
 pub mod capability;
 pub mod storage;
+mod timeline;
 pub mod transport;
 pub mod features;
 pub mod files;
@@ -22,6 +23,7 @@ pub use trust::*;
 pub use session::*;
 pub use capability::*;
 pub use storage::*;
+pub use timeline::{Activity, TimelineEntry};
 pub use transport::*;
 pub use features::*;
 pub use files::{FileError, Transfer, TransferState};
@@ -190,7 +192,7 @@ pub struct SynoCore {
     trust_store: Arc<TrustStore>,
     session_manager: Arc<SessionManager>,
     capability_matrix: Arc<CapabilityMatrix>,
-    storage: Arc<Storage>,
+    timeline: timeline::Timeline,
     feature_manager: Arc<FeatureManager>,
     transport: Arc<TransportManager>,
     files: Arc<files::FileTransfers>,
@@ -204,6 +206,7 @@ impl SynoCore {
         let trust_store = Arc::new(TrustStore::new(storage.clone()).await?);
         let capability_matrix = Arc::new(CapabilityMatrix::new());
         let feature_manager = Arc::new(FeatureManager::new(storage.clone(), capability_matrix.clone(), trust_store.clone()).await?);
+        let timeline = timeline::Timeline::new(storage).await?;
         let (events, _) = broadcast::channel(256);
         let session_manager = Arc::new(SessionManager::new(events.clone()));
 
@@ -231,7 +234,7 @@ impl SynoCore {
             trust_store,
             session_manager,
             capability_matrix,
-            storage,
+            timeline,
             feature_manager,
             transport,
             files,
@@ -317,6 +320,7 @@ impl SynoCore {
         self.trust_store.remove_device(device_id).await.map_err(SynoError::from)?;
         self.feature_manager.clear_device(device_id).await?;
         self.files.cancel_device(device_id);
+        self.timeline.lock().await.forget(device_id).await?;
         self.session_manager.close_session(device_id, CLOSE_NOT_PAIRED, "not paired").await;
         Ok(())
     }
@@ -387,6 +391,24 @@ impl SynoCore {
 
     pub fn cancel_transfer(&self, id: Uuid) {
         self.files.cancel(id);
+    }
+
+    /// Do mais novo para o mais antigo.
+    pub async fn timeline(&self) -> Vec<TimelineEntry> {
+        self.timeline.lock().await.list()
+    }
+
+    /// Ignora dispositivos já removidos: o "desconectado" deles chega depois.
+    pub async fn record(&self, device_id: Uuid, activity: Activity) -> Result<()> {
+        let timeline = self.timeline.lock().await;
+        if self.trust_store.get_all_devices().await?.iter().any(|d| d.id == device_id) {
+            timeline.record(device_id, activity, chrono::Utc::now()).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn clear_timeline(&self) -> Result<()> {
+        Ok(self.timeline.lock().await.clear().await?)
     }
 
     /// Avisa que o Wi-Fi mudou; no Android o sistema não deixa detectar sozinho.

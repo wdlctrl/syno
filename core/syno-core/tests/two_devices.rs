@@ -608,3 +608,27 @@ async fn phone_is_found_and_controlled_only_with_its_own_feature() {
     pc.deliver(phone_id, torch, WAIT).await.unwrap();
     assert!(matches!(next_message(&mut on_phone).await, Message::PhoneControlSet(PhoneControl::Torch(true))));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn timeline_survives_restart_and_forgets_removed_devices() {
+    let (da, db) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let a = device("a", &da).await;
+    let b = device("b", &db).await;
+    let b_id = pair(&b, &a).await.id;
+    let sent = Activity::FileSent { name: "foto.jpg".into() };
+    a.record(b_id, sent.clone()).await.unwrap();
+    a.record(uuid::Uuid::new_v4(), Activity::TextSent).await.unwrap();
+    a.stop().await.unwrap();
+    drop(a);
+
+    // As tarefas em segundo plano soltam o banco logo após o encerramento.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let a = device("a", &da).await;
+    let entries = a.timeline().await;
+    assert_eq!(entries.len(), 1, "só dispositivos pareados entram");
+    assert_eq!((entries[0].device_id, &entries[0].activity), (b_id, &sent));
+
+    a.remove_device(b_id).await.unwrap();
+    a.record(b_id, Activity::Disconnected).await.unwrap();
+    assert!(a.timeline().await.is_empty());
+}

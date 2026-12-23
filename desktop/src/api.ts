@@ -99,10 +99,24 @@ export interface Transfer {
   error: string | null;
 }
 
-export interface TimelineEntry {
-  time: string;
-  what: string;
-  info: string;
+/** Espelha `TimelineEntry` do núcleo. */
+export type TimelineEntry = { device_id: string; time: string } & (
+  | { kind: 'connected' | 'disconnected' | 'text_sent' | 'text_received' }
+  | { kind: 'file_sent'; name: string }
+  | { kind: 'file_received'; name: string; folder: string | null }
+  | { kind: 'file_failed'; name: string; incoming: boolean; error: string }
+);
+
+export function describeEntry(e: TimelineEntry, peer: string): { what: string; info: string } {
+  switch (e.kind) {
+    case 'connected': return { what: `${peer} conectado`, info: 'Pela rede local' };
+    case 'disconnected': return { what: `${peer} desconectado`, info: 'Fora de alcance' };
+    case 'text_sent': return { what: 'Texto copiado', info: `Enviado para ${peer}` };
+    case 'text_received': return { what: 'Texto copiado', info: `Recebido de ${peer}` };
+    case 'file_sent': return { what: e.name, info: `Enviado para ${peer}` };
+    case 'file_received': return { what: e.name, info: `Recebido de ${peer}${e.folder ? `, em ${e.folder}` : ''}` };
+    case 'file_failed': return { what: e.name, info: `${e.incoming ? 'Não recebido' : 'Não enviado'}: ${e.error}` };
+  }
 }
 
 export const capabilityGroups: { name: string; items: Record<string, string> }[] = [
@@ -171,7 +185,6 @@ export const capabilityGroups: { name: string; items: Record<string, string> }[]
     items: {
       Battery: 'Estado do telefone',
       FindDevice: 'Encontrar telefone',
-      Timeline: 'Linha do tempo',
       ConnectionDoctor: 'Diagnóstico de conexão',
       PcLock: 'Bloquear o PC',
       PcSleep: 'Suspender o PC',
@@ -206,6 +219,14 @@ export function trackTime(ms: number): string {
 
 export function clock(date: string | Date = new Date()): string {
   return new Date(date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+export function dayLabel(date: string, now: number): string {
+  const day = new Date(date);
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(date).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days <= 0) return 'hoje';
+  if (days === 1) return 'ontem';
+  return day.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' });
 }
 
 export function ago(date: string, now: number): string {

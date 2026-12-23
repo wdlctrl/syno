@@ -1,5 +1,5 @@
 use tauri::{State, AppHandle, Manager};
-use syno_core::SynoCore;
+use syno_core::{Activity, SynoCore, TimelineEntry};
 use syno_protocol::{DeviceInfo, Capability, MediaCommand, PhoneControl, Message, ClipboardItem, FileEntry, Conversation, MessageAttachment};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
@@ -50,10 +50,25 @@ pub async fn get_paired_devices(state: State<'_, AppState>) -> Result<Vec<Device
 }
 
 #[tauri::command]
-pub async fn remove_device(state: State<'_, AppState>, device_id: Uuid) -> Result<(), String> {
+pub async fn remove_device(app: AppHandle, state: State<'_, AppState>, device_id: Uuid) -> Result<(), String> {
     state.notifications.forget(device_id);
     state.players.forget(device_id);
-    state.core.remove_device(device_id).await.map_err(|e| e.to_string())
+    state.core.remove_device(device_id).await.map_err(|e| e.to_string())?;
+    crate::events::emit_timeline(&app, &state.core).await;
+    Ok(())
+}
+
+/// O que aconteceu, do mais novo para o mais antigo. As mudanças saem em `timeline`.
+#[tauri::command]
+pub async fn get_timeline(state: State<'_, AppState>) -> Result<Vec<TimelineEntry>, String> {
+    Ok(state.core.timeline().await)
+}
+
+#[tauri::command]
+pub async fn clear_timeline(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.core.clear_timeline().await.map_err(|e| e.to_string())?;
+    crate::events::emit_timeline(&app, &state.core).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -69,12 +84,14 @@ pub async fn toggle_feature(state: State<'_, AppState>, device_id: Uuid, capabil
 }
 
 #[tauri::command]
-pub async fn send_clipboard_text(state: State<'_, AppState>, device_id: Uuid, content: String) -> Result<(), String> {
+pub async fn send_clipboard_text(app: AppHandle, state: State<'_, AppState>, device_id: Uuid, content: String) -> Result<(), String> {
     let message = Message::ClipboardText {
         content,
         timestamp: chrono::Utc::now(),
     };
-    state.core.send_message(device_id, message).await.map_err(|e| e.to_string())
+    state.core.send_message(device_id, message).await.map_err(|e| e.to_string())?;
+    crate::events::record(&app, &state.core, device_id, Activity::TextSent).await;
+    Ok(())
 }
 
 #[tauri::command]

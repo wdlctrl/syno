@@ -7,7 +7,7 @@ import { readText } from '@tauri-apps/plugin-clipboard-manager';
 import HomeView from './components/HomeView.vue';
 import PairingDrawer from './components/PairingDrawer.vue';
 import {
-  ago, capabilityGroups, capabilityLabel, clock, plain,
+  ago, capabilityGroups, capabilityLabel, plain,
   type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer, type PhoneControls, type PhoneNotifications, type TimelineEntry, type Transfer,
 } from './api';
 
@@ -71,10 +71,6 @@ function notify(message: string, error = false) {
   clearTimeout(toastTimer);
   toast.value = { message, error };
   toastTimer = setTimeout(() => { toast.value = null; }, 4000);
-}
-
-function record(what: string, info: string) {
-  timeline.value = [{ time: clock(), what, info }, ...timeline.value].slice(0, 30);
 }
 
 async function loadDevices() {
@@ -168,7 +164,6 @@ async function sendText() {
     const content = await readText();
     if (!content) return notify('Não há texto copiado', true);
     await invoke('send_clipboard_text', { deviceId: device.id, content });
-    record('Texto copiado', `Enviado para ${device.name}`);
     notify('Texto enviado');
   } catch (e) {
     notify(`Não foi possível enviar: ${e}`, true);
@@ -197,16 +192,11 @@ function transferChanged(t: Transfer) {
     return;
   }
   if (index >= 0) transfers.value.splice(index, 1);
-  const peer = nameOf(t.deviceId);
   if (t.state === 'failed') {
-    record(t.name, `${t.incoming ? 'Não recebido' : 'Não enviado'}: ${t.error}`);
     // Ao enviar, `sendFiles` já avisa.
     if (t.incoming) notify(`${t.name}: ${t.error}`, true);
   } else if (t.incoming) {
-    record(t.name, `Recebido de ${peer}, em ${t.folder}`);
     notify(`${t.name} recebido`);
-  } else {
-    record(t.name, `Enviado para ${peer}`);
   }
 }
 
@@ -223,6 +213,14 @@ async function remove(id: string) {
     delete players.value[id];
     await loadDevices();
     notify('Dispositivo removido');
+  } catch (e) {
+    notify(String(e), true);
+  }
+}
+
+async function clearTimeline() {
+  try {
+    await invoke('clear_timeline');
   } catch (e) {
     notify(String(e), true);
   }
@@ -272,14 +270,12 @@ onMounted(async () => {
       // Pode ter sido ligado lá enquanto estava fora.
       refused.value = new Set([...refused.value].filter((key) => !key.startsWith(id)));
       await loadDevices();
-      record(`${nameOf(id)} conectado`, 'Pela rede local');
     }),
     listen<string>('device-disconnected', async ({ payload: id }) => {
       connected.value.delete(id);
       delete players.value[id];
       delete controls.value[id];
       ringing.value.delete(id);
-      record(`${nameOf(id)} desconectado`, 'Fora de alcance');
       await loadDevices();
     }),
     listen<{ deviceId: string; snapshot: DeviceStatus }>('device-status', ({ payload }) => {
@@ -321,13 +317,12 @@ onMounted(async () => {
       else ringing.value.delete(payload.deviceId);
     }),
     listen<Transfer>('file-transfer', (e) => transferChanged(e.payload)),
-    listen<string>('clipboard-received', ({ payload: id }) => {
-      record('Texto copiado', `Recebido de ${nameOf(id)}`);
-      notify('Texto recebido');
-    }),
+    listen<string>('clipboard-received', () => notify('Texto recebido')),
+    listen<TimelineEntry[]>('timeline', (e) => { timeline.value = e.payload; }),
   ]));
   connected.value = new Set(await invoke<string[]>('get_connected_devices'));
   await loadDevices();
+  timeline.value = await invoke<TimelineEntry[]>('get_timeline').catch(() => []);
   autostart.value = await invoke<boolean | null>('get_autostart').catch(() => null);
 });
 
@@ -378,6 +373,7 @@ onUnmounted(() => {
         :refused="refusedHere"
         :capabilities="capabilities"
         :timeline="timeline"
+        :name-of="nameOf"
         :notifications="notifications[selected!.id] ?? null"
         :now="now"
         :player="players[selected!.id] ?? null"
@@ -385,6 +381,7 @@ onUnmounted(() => {
         :ringing="ringing.has(selected!.id)"
         @ring="ring"
         @control="control"
+        @clear-timeline="clearTimeline"
         @send-text="sendText"
         @send-files="sendFiles"
         @toggle="toggle"

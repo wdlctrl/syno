@@ -60,7 +60,7 @@ impl Capability {
         vec![
             Self::Pairing, Self::ClipboardText, Self::Battery, Self::FileTransfer,
             Self::Notifications, Self::NotificationReply, Self::NotificationActions, Self::MediaControls,
-            Self::FindDevice, Self::PhoneControls,
+            Self::FindDevice, Self::PhoneControls, Self::FileManager,
         ]
     }
 
@@ -218,9 +218,12 @@ pub enum Message {
 
     // Files
     // O conteúdo dos arquivos vai em streams próprias: ver `syno-core/src/files.rs`.
-    FileListRequest { path: String, recursive: bool },
-    FileListResponse { entries: Vec<FileEntry> },
-    FileDownloadRequest { path: String },
+    // Caminhos são relativos à raiz que o telefone mostra; a raiz é "".
+    FileListRequest { id: Uuid, path: String },
+    FileListResponse { id: Uuid, result: Result<FileListing, FileAccessError> },
+    /// O arquivo chega em uma stream com o mesmo `id`.
+    FileDownloadRequest { id: Uuid, path: String },
+    FileDownloadFailed { id: Uuid, error: FileAccessError },
     FileDeleteRequest { paths: Vec<String> },
     FileMkdirRequest { path: String },
     FileMoveRequest { from: Vec<String>, to: String },
@@ -357,12 +360,40 @@ pub enum ClipboardContentType {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileEntry {
     pub name: String,
-    pub path: String,
     pub is_dir: bool,
+    /// Em bytes; 0 para pastas.
     pub size: u64,
-    pub modified: DateTime<Utc>,
-    pub mime: Option<String>,
-    pub permissions: String,
+    pub modified: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileListing {
+    pub entries: Vec<FileEntry>,
+    /// A pasta tem mais do que veio.
+    pub truncated: bool,
+}
+
+/// O texto já serve para mostrar ao usuário do outro lado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FileAccessError {
+    /// Falta a permissão do sistema.
+    NoAccess,
+    NotFound,
+    Denied,
+    Failed,
+}
+
+impl std::error::Error for FileAccessError {}
+
+impl std::fmt::Display for FileAccessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NoAccess => "falta dar ao syno o acesso aos arquivos, em ajustes no app do telefone",
+            Self::NotFound => "não existe mais no telefone",
+            Self::Denied => "o telefone não deixa abrir isso",
+            Self::Failed => "o telefone não conseguiu ler",
+        })
+    }
 }
 
 /// O que está tocando (ou pausado) no telefone. Tempos em milissegundos.

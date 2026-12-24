@@ -3,7 +3,8 @@
 //! Sem relay, sem DNS público e sem abrir portas no roteador. Os dispositivos
 //! se encontram por mDNS, ou pelos endereços contidos no QR code.
 
-use crate::files::FileTransfers;
+use crate::browse;
+use crate::files::{FileTransfers, Outgoing, Permissions};
 use crate::pairing::*;
 use crate::session::*;
 use crate::wire::{read_frame, write_frame};
@@ -20,10 +21,12 @@ use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey, TransportAddr};
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use n0_future::StreamExt;
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-use syno_protocol::{Capability, DeviceInfo, Message, MAX_MESSAGE_SIZE, PROTOCOL_VERSION};
+use syno_protocol::{Capability, DeviceInfo, FileAccessError, Message, MAX_MESSAGE_SIZE, PROTOCOL_VERSION};
 use tokio::sync::{broadcast, Mutex, RwLock};
 use tokio::task::JoinSet;
 use tokio::time::{timeout, timeout_at, Instant};
@@ -510,15 +513,18 @@ impl TransportManager {
         while let Ok((send, recv)) = session.connection().accept_bi().await {
             let (this, device_id) = (self.clone(), session.device_id);
             tokio::spawn(async move {
-                let allowed = this.is_active(device_id, Capability::FileTransfer).await;
-                if let Err(e) = this.files.receive(send, recv, device_id, allowed).await {
+                let permissions = Permissions {
+                    transfer: this.is_active(device_id, Capability::FileTransfer).await,
+                    browse: this.is_active(device_id, Capability::FileManager).await,
+                };
+                if let Err(e) = this.files.receive(send, recv, device_id, permissions).await {
                     tracing::debug!("recebimento encerrado: {e}");
                 }
             });
         }
     }
 
-    async fn handle_message(&self, session: &Session, message: Message) -> Result<()> {
+    async fn handle_message(self: &Arc<Self>, session: &Arc<Session>, message: Message) -> Result<()> {
         let device_id = session.device_id;
         match message {
             Message::Ping => session.send(Message::Pong).await?,
@@ -528,6 +534,17 @@ impl TransportManager {
             }
             message => match required_capability(&message) {
                 Some(capability) if self.is_active(device_id, capability).await => {
+                    let message = match message {
+                        Message::FileListRequest { id, path } => {
+                            tokio::spawn(self.clone().answer_list(session.clone(), id, path));
+                            return Ok(());
+                        }
+                        Message::FileDownloadRequest { id, path } => {
+                            tokio::spawn(self.clone().answer_download(session.clone(), id, path));
+                            return Ok(());
+                        }
+                        message => message,
+                    };
                     let _ = self.events.send(CoreEvent::Message { device_id, message: Box::new(message) });
                 }
                 Some(capability) => {
@@ -538,6 +555,47 @@ impl TransportManager {
             },
         }
         Ok(())
+    }
+
+    async fn answer_list(self: Arc<Self>, session: Arc<Session>, id: Uuid, path: String) {
+        let root = self.files.shared_root();
+        let result = tokio::task::spawn_blocking(move || browse::list(root.as_deref(), &path)).await
+            .unwrap_or(Err(FileAccessError::Failed));
+        let _ = session.send(Message::FileListResponse { id, result }).await;
+    }
+
+    /// Sem `async fn`: enviar pode reconectar, o que volta a chamar `handle_message`.
+    fn answer_download(self: Arc<Self>, session: Arc<Session>, id: Uuid, path: String) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async move {
+            let root = self.files.shared_root();
+            let opened = tokio::task::spawn_blocking(move || browse::open(root.as_deref(), &path)).await
+                .unwrap_or(Err(FileAccessError::Failed));
+            let (name, file) = match opened {
+                Ok(opened) => opened,
+                Err(error) => {
+                    let _ = session.send(Message::FileDownloadFailed { id, error }).await;
+                    return;
+                }
+            };
+            let outgoing = Outgoing { id, name, requested: true, folder: None };
+            if let Err(e) = self.send_file(session.device_id, Capability::FileManager, outgoing, file).await {
+                tracing::debug!("arquivo pedido não foi: {e}");
+            }
+        })
+    }
+
+    pub(crate) async fn send_file(self: &Arc<Self>, device_id: Uuid, capability: Capability, outgoing: Outgoing, file: std::fs::File) -> Result<()> {
+        let connect = || self.connection_for_files(device_id, capability);
+        self.files.send(connect().await?, connect, device_id, outgoing, file).await
+    }
+
+    async fn connection_for_files(self: &Arc<Self>, device_id: Uuid, capability: Capability) -> Result<Connection> {
+        if !self.is_active(device_id, capability).await {
+            return Err(SynoError::PermissionDenied("o envio de arquivos está desligado neste dispositivo".into()));
+        }
+        self.connect_device(device_id).await?;
+        let session = self.sessions.get_session(device_id).await.ok_or(SynoError::NotConnected)?;
+        Ok(session.connection().clone())
     }
 
     /// Recurso permitido para o dispositivo e ligado neste lado.
@@ -572,6 +630,10 @@ pub(crate) fn required_capability(message: &Message) -> Option<Capability> {
         | Message::NotificationList { .. }
         | Message::NotificationPosted(_)
         | Message::NotificationRemoved { .. } => Some(Capability::Notifications),
+        Message::FileListRequest { .. }
+        | Message::FileListResponse { .. }
+        | Message::FileDownloadRequest { .. }
+        | Message::FileDownloadFailed { .. } => Some(Capability::FileManager),
         Message::FindDeviceRing | Message::FindDeviceStop | Message::FindDeviceState { .. } => Some(Capability::FindDevice),
         Message::PhoneControlsRequest | Message::PhoneControlsState { .. } | Message::PhoneControlSet(_) => Some(Capability::PhoneControls),
         Message::MediaRequest | Message::MediaState { .. } | Message::MediaCommand(_) => Some(Capability::MediaControls),

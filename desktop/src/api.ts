@@ -92,11 +92,22 @@ export interface Transfer {
   size: number;
   transferred: number;
   incoming: boolean;
+  /** Baixado pela aba de arquivos, que já avisa como terminou. */
+  requested: boolean;
   /** `waiting`: a conexão caiu e o envio continua sozinho se ela voltar. */
   state: 'active' | 'waiting' | 'done' | 'failed';
   /** Onde ficou, ao receber. */
   folder: string | null;
   error: string | null;
+}
+
+/** Espelha `FileEntry` do protocolo. */
+export interface FileEntry {
+  name: string;
+  is_dir: boolean;
+  /** Em bytes; 0 para pastas. */
+  size: number;
+  modified: string | null;
 }
 
 /** Espelha `TimelineEntry` do núcleo. */
@@ -203,6 +214,22 @@ const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 export const storageGb = (bytes: number) => `${number.format(Math.round(bytes / 1e9))} GB`;
 export const memoryGb = (bytes: number) => number.format(bytes / 2 ** 30);
 export const celsius = (value: number) => `${number.format(value)} °C`;
+
+export function fileSize(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`;
+  const units = ['kB', 'MB', 'GB', 'TB'];
+  let value = bytes / 1000;
+  let unit = 0;
+  while (value >= 999.95 && unit < units.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  return `${number.format(value)} ${units[unit]}`;
+}
+
+export function shortDate(date: string): string {
+  return new Date(date).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
 
 export function wifiLabel(dbm: number | null): string {
   if (dbm === null) return 'wi-fi sem leitura';

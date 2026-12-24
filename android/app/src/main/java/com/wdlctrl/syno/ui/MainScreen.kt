@@ -91,6 +91,7 @@ fun MainScreen(
     onToggle: (String, Boolean) -> Unit,
     onOpenNotificationAccess: () -> Unit,
     onOpenSilenceAccess: () -> Unit,
+    onOpenFileAccess: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onMuteApp: (String, Boolean) -> Unit,
     onSendClipboard: () -> Unit,
@@ -141,9 +142,10 @@ fun MainScreen(
                     1 -> Features(state, query) { key, enabled ->
                         onToggle(key, enabled)
                         // Quem volta da tela do Android encontra a explicação em ajustes.
-                        if (enabled && key in NEEDS_NOTIFICATION_ACCESS && !state.notificationAccess) openTab(2)
+                        val missing = key in NEEDS_NOTIFICATION_ACCESS && !state.notificationAccess || key == "FileManager" && !state.canBrowse
+                        if (enabled && missing) openTab(2)
                     }
-                    else -> Settings(state, query, onOpenNotificationAccess, onOpenSilenceAccess, onOpenAppInfo, onMuteApp)
+                    else -> Settings(state, query, onOpenNotificationAccess, onOpenSilenceAccess, onOpenFileAccess, onOpenAppInfo, onMuteApp)
                 }
             }
             state.transfers.forEach { TransferRow(it) { onCancelTransfer(it.id) } }
@@ -308,6 +310,7 @@ private fun Settings(
     query: String,
     onOpenAccess: () -> Unit,
     onOpenSilenceAccess: () -> Unit,
+    onOpenFileAccess: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onMute: (String, Boolean) -> Unit,
 ) {
@@ -316,6 +319,10 @@ private fun Settings(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         NotificationSettings(state, query, onOpenAccess, onOpenAppInfo, onMute)
+        if (!state.canBrowse) SynoCard("arquivos pelo PC") {
+            Text("para o PC ver as pastas, baixar e enviar arquivos, o Android pede o acesso a todos os arquivos", style = mono())
+            SynoButton("dar acesso", onOpenFileAccess)
+        }
         if (!state.canSilence) SynoCard("silêncio pelo PC") {
             Text("para o PC pôr o telefone em silêncio, o Android pede o acesso ao \"não perturbe\"", style = mono())
             SynoButton("dar acesso", onOpenSilenceAccess)

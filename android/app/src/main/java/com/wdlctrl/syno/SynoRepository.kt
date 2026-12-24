@@ -3,6 +3,7 @@ package com.wdlctrl.syno
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -47,6 +48,8 @@ data class SynoState(
     val notificationApps: List<NotificationApp> = emptyList(),
     /** Acesso ao "não perturbe", para pôr em silêncio pelo PC. */
     val canSilence: Boolean = false,
+    /** Acesso a todos os arquivos, para o PC ver as pastas. */
+    val canBrowse: Boolean = false,
 ) {
     val selected: Device? get() = devices.find { it.id == selectedId }
 }
@@ -117,7 +120,7 @@ class SynoRepository(private val app: Context) : EventListener {
                 deviceName = Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL,
                 osVersion = "Android ${Build.VERSION.RELEASE}",
                 listener = this@SynoRepository,
-            )
+            ).apply { setSharedRoot(sharedRoot(app)?.path) }
         }.also { node = it }
     }
 
@@ -187,8 +190,10 @@ class SynoRepository(private val app: Context) : EventListener {
                 notificationAccess = NotificationListener.isGranted(app),
                 notificationApps = choices.all(),
                 canSilence = PhoneControls.canSilence(app),
+                canBrowse = canBrowseFiles(app),
             )
         }
+        node().setSharedRoot(sharedRoot(app)?.path)
     }
 
     fun muteApp(id: String, muted: Boolean) {
@@ -374,11 +379,20 @@ class SynoRepository(private val app: Context) : EventListener {
         if (active || !transfer.incoming) return
         launch {
             when (val outcome = transfer.outcome) {
-                is Outcome.Done -> keep(File(outcome.path ?: return@launch), transfer.name)
+                is Outcome.Done -> {
+                    val file = File(outcome.path ?: return@launch)
+                    if (file.parentFile == incomingDir(app)) keep(file, transfer.name) else placed(file)
+                }
                 is Outcome.Failed -> _notices.emit(Notice("${transfer.name}: ${outcome.reason}", isError = true))
                 else -> {}
             }
         }
+    }
+
+    /** O PC já gravou na pasta escolhida; falta só a galeria e os outros apps saberem. */
+    private suspend fun placed(file: File) {
+        MediaScannerConnection.scanFile(app, arrayOf(file.path), null, null)
+        _notices.emit(Notice("${file.name} recebido, em ${file.parentFile?.name}"))
     }
 
     private suspend fun keep(received: File, name: String) {

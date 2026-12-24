@@ -367,6 +367,11 @@ impl SynoNode {
         }
     }
 
+    /// Pasta que os PCs com o recurso ligado podem ver; nula enquanto faltar a permissão.
+    pub fn set_shared_root(&self, path: Option<String>) {
+        self.core.set_shared_root(path.map(Into::into));
+    }
+
     pub fn cancel_transfer(&self, id: String) -> Result<()> {
         self.core.cancel_transfer(parse_id(&id)?);
         Ok(())

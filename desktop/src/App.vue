@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
+import FilesView from './components/FilesView.vue';
 import HomeView from './components/HomeView.vue';
 import PairingDrawer from './components/PairingDrawer.vue';
 import {
@@ -29,6 +30,8 @@ const controls = ref<Record<string, PhoneControls>>({});
 const ringing = ref(new Set<string>());
 const timeline = ref<TimelineEntry[]>([]);
 const transfers = ref<Transfer[]>([]);
+/** Pasta aberta em cada telefone. */
+const folders = ref<Record<string, string>>({});
 const pairing = ref(false);
 /** `null`: não dá para ligar nesta versão. */
 const autostart = ref<boolean | null>(null);
@@ -44,6 +47,7 @@ const nameOf = (id: string) => devices.value.find((d) => d.id === id)?.name ?? '
 const refusedHere = computed(() =>
   Object.keys(capabilities.value).filter((key) => refused.value.has(`${selectedId.value}:${key}`)));
 
+const filterLabel = computed(() => (tab.value === 'arquivos' ? 'filtrar esta pasta' : 'filtrar recursos'));
 const showList = computed(() => tab.value === 'recursos' || (tab.value === 'início' && !!plain(query.value)));
 
 const groups = computed(() => {
@@ -194,8 +198,8 @@ function transferChanged(t: Transfer) {
   if (index >= 0) transfers.value.splice(index, 1);
   if (t.state === 'failed') {
     // Ao enviar, `sendFiles` já avisa.
-    if (t.incoming) notify(`${t.name}: ${t.error}`, true);
-  } else if (t.incoming) {
+    if (t.incoming && !t.requested) notify(`${t.name}: ${t.error}`, true);
+  } else if (t.incoming && !t.requested) {
     notify(`${t.name} recebido`);
   }
 }
@@ -296,7 +300,8 @@ onMounted(async () => {
       } else if (payload.capability === 'PhoneControls') {
         refused.value.add(`${payload.deviceId}:PhoneControls`);
         delete controls.value[payload.deviceId];
-      } else {
+      } else if (payload.capability !== 'FileManager') {
+        // A aba de arquivos mostra a recusa no lugar da lista.
         notify(`${capabilityLabel(payload.capability)} está desligado no outro dispositivo`, true);
       }
     }),
@@ -388,6 +393,19 @@ onUnmounted(() => {
         @error="notify($event, true)"
       />
 
+      <FilesView
+        v-else-if="tab === 'arquivos'"
+        :device="selected!"
+        :online="online"
+        :capability="capabilities.FileManager"
+        :query="query"
+        :path="folders[selected!.id] ?? ''"
+        @update:path="folders[selected!.id] = $event"
+        @navigated="query = ''"
+        @toggle="toggle"
+        @notify="notify"
+      />
+
       <main v-else-if="tab === 'ajustes'" class="list">
         <div class="columns">
           <section>
@@ -432,9 +450,9 @@ onUnmounted(() => {
     </ul>
 
     <footer>
-      <label v-if="selected && (tab === 'início' || tab === 'recursos')">
+      <label v-if="selected && (tab === 'início' || tab === 'recursos' || tab === 'arquivos')">
         <span aria-hidden="true">&gt;</span>
-        <input v-model="query" type="text" aria-label="Filtrar recursos" placeholder="filtrar recursos" autocomplete="off" spellcheck="false" @keydown.esc="query = ''">
+        <input v-model="query" type="text" :aria-label="filterLabel" :placeholder="filterLabel" autocomplete="off" spellcheck="false" @keydown.esc="query = ''">
         <button v-if="query" class="link" @click="query = ''">[esc]</button>
       </label>
       <p class="mono" :class="{ danger: toast?.error }" aria-live="polite">{{ toast?.message }}</p>

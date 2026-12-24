@@ -5,7 +5,7 @@ fun featureLabel(key: String): String = when (key) {
     "ClipboardImage" -> "Clipboard (imagem)"
     "ClipboardHistory" -> "Histórico do clipboard"
     "FileTransfer" -> "Transferência de arquivos"
-    "FileManager" -> "Gerenciador de arquivos"
+    "FileManager" -> "Ver os arquivos pelo PC"
     "SyncedFolders" -> "Pastas sincronizadas"
     "Notifications" -> "Notificações"
     "NotificationReply" -> "Responder notificações"

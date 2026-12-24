@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use syno_core::*;
-use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Media, MediaCommand, Message, Notification, NotificationAction, PhoneControl, Platform};
+use syno_protocol::{Capability, DeviceInfo, DeviceStatus, FileAccessError, Media, MediaCommand, Message, Notification, NotificationAction, PhoneControl, Platform};
 use tempfile::TempDir;
 use tokio::sync::broadcast::Receiver;
 use tokio::time::timeout;
@@ -631,4 +631,78 @@ async fn timeline_survives_restart_and_forgets_removed_devices() {
     a.remove_device(b_id).await.unwrap();
     a.record(b_id, Activity::Disconnected).await.unwrap();
     assert!(a.timeline().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn phone_folders_are_browsed_downloaded_and_filled() {
+    let (dphone, dpc, storage) = (TempDir::new().unwrap(), TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (phone, pc) = (device("phone", &dphone).await, device("pc", &dpc).await);
+    let phone_id = pair(&phone, &pc).await.id;
+    let pc_id = phone.get_paired_devices().await.unwrap()[0].id;
+    let photo = noise(3_000_000);
+    std::fs::create_dir(storage.path().join("DCIM")).unwrap();
+    std::fs::write(storage.path().join("DCIM/foto 1.jpg"), &photo).unwrap();
+
+    // Desligado no PC, nem sai; desligado no telefone, o telefone recusa.
+    assert!(matches!(pc.list_files(phone_id, "").await, Err(SynoError::PermissionDenied(_))));
+    pc.toggle_feature(phone_id, Capability::FileManager, true).await.unwrap();
+    assert!(matches!(pc.list_files(phone_id, "").await, Err(SynoError::PermissionDenied(_))));
+    assert!(matches!(pc.download_file(phone_id, "DCIM/foto 1.jpg").await, Err(SynoError::PermissionDenied(_))));
+    phone.toggle_feature(pc_id, Capability::FileManager, true).await.unwrap();
+    assert!(matches!(pc.list_files(phone_id, "").await, Err(SynoError::FileAccess(FileAccessError::NoAccess))));
+    phone.set_shared_root(Some(storage.path().into()));
+
+    let root = pc.list_files(phone_id, "").await.unwrap();
+    assert!(root.entries.len() == 1 && root.entries[0].is_dir && root.entries[0].name == "DCIM");
+    let dcim = pc.list_files(phone_id, "DCIM").await.unwrap();
+    assert_eq!((dcim.entries[0].name.as_str(), dcim.entries[0].size), ("foto 1.jpg", photo.len() as u64));
+
+    // O envio comum de arquivos está desligado nos dois: baixar não depende dele.
+    let path = pc.download_file(phone_id, "DCIM/foto 1.jpg").await.unwrap();
+    assert!(path.starts_with(dpc.path()) && std::fs::read(path).unwrap() == photo);
+    for (path, error) in [("DCIM/outra.jpg", FileAccessError::NotFound), ("../x", FileAccessError::Denied)] {
+        let e = pc.download_file(phone_id, path).await.unwrap_err();
+        assert!(matches!(e, SynoError::FileAccess(e) if e == error), "{e}");
+    }
+
+    let upload = |name: &'static str, folder: &'static str| {
+        let (pc, file) = (pc.clone(), file_with(&dpc, "origem", b"nova"));
+        async move { pc.send_file_to(phone_id, folder, name, file).await }
+    };
+    upload("foto 1.jpg", "DCIM").await.unwrap();
+    assert_eq!(std::fs::read(storage.path().join("DCIM/foto 1 (1).jpg")).unwrap(), b"nova");
+    assert!(std::fs::read(storage.path().join("DCIM/foto 1.jpg")).unwrap() == photo, "o original não muda");
+    for folder in ["..", "nada"] {
+        assert!(matches!(upload("a", folder).await, Err(SynoError::File(FileError::Storage))));
+    }
+    assert!(received(&dphone).is_empty());
+
+    // O telefone não vê o PC nem manda o que não foi pedido.
+    assert!(matches!(phone.list_files(pc_id, "").await, Err(SynoError::FileAccess(FileAccessError::NoAccess))));
+    let e = phone.send_file(pc_id, "a", file_with(&dphone, "a", b"x")).await.unwrap_err();
+    assert!(matches!(e, SynoError::PermissionDenied(_)), "{e}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn interrupted_download_continues() {
+    let (dphone, dpc, storage) = (TempDir::new().unwrap(), TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (phone, pc) = (device("phone", &dphone).await, device("pc", &dpc).await);
+    let phone_id = pair(&phone, &pc).await.id;
+    let pc_id = phone.get_paired_devices().await.unwrap()[0].id;
+    pc.toggle_feature(phone_id, Capability::FileManager, true).await.unwrap();
+    phone.toggle_feature(pc_id, Capability::FileManager, true).await.unwrap();
+    phone.set_shared_root(Some(storage.path().into()));
+    let video = noise(150_000_000);
+    std::fs::write(storage.path().join("v.mp4"), &video).unwrap();
+
+    let mut events = pc.subscribe();
+    let downloading = tokio::spawn({
+        let pc = pc.clone();
+        async move { pc.download_file(phone_id, "v.mp4").await }
+    });
+    next_transfer(&mut events, |t| t.transferred > 0).await;
+    pc.session_manager().close_session(phone_id, 0, "queda").await;
+    next_transfer(&mut events, |t| t.state == TransferState::Waiting).await;
+    let path = timeout(WAIT * 3, downloading).await.unwrap().unwrap().unwrap();
+    assert!(std::fs::read(path).unwrap() == video);
 }

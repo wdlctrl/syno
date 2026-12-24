@@ -3,7 +3,7 @@ use syno_core::{Activity, CoreEvent, SynoCore, Transfer, TransferState};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::broadcast::error::RecvError;
-use syno_protocol::{DeviceInfo, Capability, Message, Conversation, ClipboardItem, FileEntry};
+use syno_protocol::{DeviceInfo, Capability, Message, Conversation, ClipboardItem};
 use uuid::Uuid;
 use std::sync::Arc;
 use crate::{media::{self, Players}, notifications::{self, Notifications}, StatusSnapshot, Statuses};
@@ -44,6 +44,7 @@ pub fn emit_file_transfer(app: &AppHandle, transfer: &Transfer) {
         "size": transfer.size,
         "transferred": transfer.transferred,
         "incoming": transfer.incoming,
+        "requested": transfer.requested,
         "state": state,
         "folder": folder,
         "error": error,
@@ -161,7 +162,7 @@ fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, 
             emit_capability_changed(app, device_id, capability, false);
         }
         CoreEvent::Transfer(transfer) => {
-            if transfer.incoming && matches!(transfer.state, TransferState::Done { .. }) {
+            if transfer.incoming && !transfer.requested && matches!(transfer.state, TransferState::Done { .. }) {
                 // A janela pode estar fechada na bandeja.
                 if let Err(e) = app.notification().builder().title("Arquivo recebido").body(&transfer.name).show() {
                     tracing::debug!("notificação não mostrada: {e}");

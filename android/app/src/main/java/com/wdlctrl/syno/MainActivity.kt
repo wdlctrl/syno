@@ -1,6 +1,7 @@
 package com.wdlctrl.syno
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
@@ -22,6 +23,8 @@ import com.wdlctrl.syno.ui.SynoTheme
 
 class MainActivity : ComponentActivity() {
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    private val askStorage = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { syno.refreshAccess() }
 
     private val scanQr = registerForActivityResult(ScanContract()) { result ->
         result.contents?.let { syno.pair(it) }
@@ -49,9 +52,11 @@ class MainActivity : ComponentActivity() {
                     onToggle = { key, enabled ->
                         syno.setFeature(key, enabled)
                         if (key in NEEDS_NOTIFICATION_ACCESS && enabled && !state.notificationAccess) openNotificationAccess()
+                        if (key == "FileManager" && enabled && !state.canBrowse) openFileAccess()
                     },
                     onOpenNotificationAccess = ::openNotificationAccess,
                     onOpenSilenceAccess = { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) },
+                    onOpenFileAccess = ::openFileAccess,
                     onOpenAppInfo = {
                         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
                     },
@@ -72,6 +77,17 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         SynoService.start(this)
         syno.refreshAccess()
+    }
+
+    private fun openFileAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return askStorage.launch(STORAGE_PERMISSIONS)
+        val ours = Uri.fromParts("package", packageName, null)
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, ours))
+        } catch (e: ActivityNotFoundException) {
+            // Alguns fabricantes só têm a lista com todos os apps.
+            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        }
     }
 
     private fun openNotificationAccess() = startActivity(NotificationListener.settings(this))

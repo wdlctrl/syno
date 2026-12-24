@@ -1,0 +1,203 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { invoke } from '@tauri-apps/api/core';
+import { fileSize, plain, shortDate, type CapabilityStatus, type DeviceInfo, type FileEntry } from '../api';
+
+const PAGE = 200;
+
+const props = defineProps<{ device: DeviceInfo; online: boolean; capability?: CapabilityStatus; query: string }>();
+const emit = defineEmits<{ toggle: [key: string, enabled: boolean]; notify: [message: string, error?: boolean]; navigated: [] }>();
+/** Relativo à raiz do telefone, que é "". */
+const path = defineModel<string>('path', { required: true });
+
+const entries = ref<FileEntry[]>([]);
+const truncated = ref(false);
+const loading = ref(false);
+const error = ref('');
+const busy = ref<'download' | 'upload' | null>(null);
+const selected = ref(new Set<string>());
+const recent = ref(false);
+const hidden = ref(false);
+const shown = ref(PAGE);
+let request = 0;
+
+const ready = computed(() => props.online && !!props.capability?.enabled);
+const crumbs = computed(() => {
+  const parts = path.value.split('/').filter(Boolean);
+  return [{ name: 'telefone', path: '' }, ...parts.map((name, i) => ({ name, path: parts.slice(0, i + 1).join('/') }))];
+});
+const hiddenCount = computed(() => entries.value.filter((e) => e.name.startsWith('.')).length);
+const names = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
+const rows = computed(() => {
+  const q = plain(props.query);
+  return entries.value
+    .filter((e) => (hidden.value || !e.name.startsWith('.')) && plain(e.name).includes(q))
+    .sort((a, b) =>
+      Number(b.is_dir) - Number(a.is_dir)
+      || (recent.value ? Date.parse(b.modified ?? '') - Date.parse(a.modified ?? '') || 0 : 0)
+      || names.compare(a.name, b.name));
+});
+const selectedSize = computed(() => entries.value.reduce((sum, e) => sum + (selected.value.has(e.name) ? e.size : 0), 0));
+
+const message = computed(() => {
+  if (!props.capability) return '';
+  if (!props.capability.available) return 'Atualize o syno no telefone para ver os arquivos dele aqui.';
+  if (!props.capability.enabled) return 'Veja as pastas do telefone, baixe e envie arquivos.';
+  return props.online ? '' : 'Os arquivos aparecem quando o telefone se conectar.';
+});
+
+const join = (name: string) => (path.value ? `${path.value}/${name}` : name);
+
+async function load() {
+  const current = ++request;
+  if (!ready.value) {
+    entries.value = [];
+    loading.value = false;
+    return;
+  }
+  loading.value = true;
+  error.value = '';
+  try {
+    const listing = await invoke<{ entries: FileEntry[]; truncated: boolean }>('list_files', { deviceId: props.device.id, path: path.value });
+    if (current !== request) return;
+    entries.value = listing.entries;
+    truncated.value = listing.truncated;
+    const there = new Set(listing.entries.map((e) => e.name));
+    selected.value = new Set([...selected.value].filter((name) => there.has(name)));
+  } catch (e) {
+    if (current !== request) return;
+    entries.value = [];
+    error.value = String(e);
+  }
+  loading.value = false;
+}
+
+function go(to: string) {
+  if (to === path.value) return load();
+  path.value = to;
+}
+
+function clicked(entry: FileEntry) {
+  if (entry.is_dir) return go(join(entry.name));
+  if (!selected.value.delete(entry.name)) selected.value.add(entry.name);
+}
+
+async function download() {
+  busy.value = 'download';
+  const paths = rowsSelected().map(join);
+  try {
+    await invoke('download_files', { deviceId: props.device.id, paths });
+    selected.value = new Set();
+    emit('notify', paths.length === 1 ? 'Arquivo baixado, em Downloads/syno' : `${paths.length} arquivos baixados, em Downloads/syno`);
+  } catch (e) {
+    emit('notify', String(e), true);
+  }
+  busy.value = null;
+}
+
+const rowsSelected = () => entries.value.filter((e) => selected.value.has(e.name)).map((e) => e.name);
+
+async function upload() {
+  busy.value = 'upload';
+  const folder = path.value;
+  try {
+    const count = await invoke<number>('send_files', { deviceId: props.device.id, folder });
+    if (count) emit('notify', count === 1 ? 'Arquivo enviado para o telefone' : `${count} arquivos enviados para o telefone`);
+  } catch (e) {
+    emit('notify', String(e), true);
+  }
+  busy.value = null;
+  if (path.value === folder) await load();
+}
+
+// Trocar de pasta ou de telefone começa do zero.
+watch([path, () => props.device.id], () => {
+  entries.value = [];
+  selected.value = new Set();
+  shown.value = PAGE;
+  emit('navigated');
+  load();
+});
+watch(ready, load);
+onMounted(load);
+onUnmounted(() => { request++; });
+</script>
+
+<template>
+  <main class="files">
+    <div v-if="message" class="notice">
+      <p>{{ message }}</p>
+      <button v-if="capability?.available && !capability.enabled" class="primary" @click="emit('toggle', 'FileManager', true)">ligar</button>
+    </div>
+    <template v-else>
+      <div class="bar">
+        <nav class="mono" aria-label="Pasta atual">
+          <template v-for="(c, i) in crumbs" :key="c.path">
+            <span v-if="i" class="faint" aria-hidden="true">/</span>
+            <button :class="{ current: i === crumbs.length - 1 }" :aria-current="i === crumbs.length - 1 ? 'page' : undefined" @click="go(c.path)">{{ c.name }}</button>
+          </template>
+        </nav>
+        <div class="tools">
+          <button v-if="hiddenCount" class="link" :aria-pressed="hidden" @click="hidden = !hidden">{{ hidden ? 'esconder ocultos' : `mostrar ocultos, ${hiddenCount}` }}</button>
+          <button class="link" @click="recent = !recent">ordem: {{ recent ? 'recentes' : 'nome' }}</button>
+          <button class="link" :disabled="loading" @click="load">atualizar</button>
+        </div>
+      </div>
+
+      <div v-if="error" class="notice">
+        <p>{{ error }}</p>
+        <button class="primary" @click="load">tentar de novo</button>
+      </div>
+      <p v-else-if="!rows.length" class="none">{{ loading ? 'abrindo…' : query ? 'nada encontrado' : hiddenCount ? 'só há itens ocultos' : 'pasta vazia' }}</p>
+      <div v-else class="list" :aria-busy="loading">
+        <button
+          v-for="e in rows.slice(0, shown)"
+          :key="e.name"
+          class="row entry"
+          :class="{ on: selected.has(e.name) }"
+          :aria-pressed="e.is_dir ? undefined : selected.has(e.name)"
+          @click="clicked(e)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="e.is_dir ? 'M3 6h6l2 2h10v11H3z' : selected.has(e.name) ? 'M5 12.5l4.5 4.5L19 7.5' : 'M14 3H6v18h12V7zM14 3v4h4'" /></svg>
+          <span class="name">{{ e.name }}</span>
+          <span class="mono size">{{ e.is_dir ? '' : fileSize(e.size) }}</span>
+          <span class="mono date">{{ e.modified ? shortDate(e.modified) : '' }}</span>
+        </button>
+        <button v-if="rows.length > shown" class="link" @click="shown += PAGE">ver mais {{ rows.length - shown }}</button>
+        <p v-if="truncated" class="faint">Esta pasta tem itens demais; só os primeiros {{ entries.length }} aparecem.</p>
+      </div>
+
+      <div v-if="!error" class="actions">
+        <button class="primary" :disabled="!selected.size || !!busy" @click="download">
+          {{ busy === 'download' ? 'baixando…' : selected.size ? `baixar ${selected.size}, ${fileSize(selectedSize)}` : 'baixar' }}
+        </button>
+        <button class="secondary" :disabled="!!busy || loading" @click="upload">{{ busy === 'upload' ? 'enviando…' : 'enviar para esta pasta' }}</button>
+        <button v-if="selected.size && !busy" class="link" @click="selected = new Set()">limpar seleção</button>
+      </div>
+    </template>
+  </main>
+</template>
+
+<style scoped>
+.files { min-height: 100%; display: flex; flex-direction: column; border-top: 1px solid var(--fill); }
+.bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 24px; }
+.bar nav { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; font-size: 13px; }
+.bar nav button { min-height: 44px; padding: 0 6px; color: var(--secondary); overflow-wrap: anywhere; }
+.bar nav button:hover, .bar nav .current { color: var(--fg); }
+.bar nav button:first-child { margin-left: -6px; }
+.tools { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.link:disabled { color: var(--soft-text); }
+.list { margin: 0 -12px; }
+.entry svg { flex: none; width: 20px; height: 20px; color: var(--secondary); }
+.entry.on { background: var(--surface); }
+.entry.on svg { color: var(--accent-text); }
+.name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.size { width: 76px; text-align: right; }
+.date { width: 104px; text-align: right; }
+.list .link, .list .faint { margin-left: 12px; }
+.none, .notice { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 40px 0; text-align: center; font-size: 20px; font-weight: 300; letter-spacing: -0.02em; color: var(--secondary); }
+.notice p { max-width: 560px; }
+.actions { position: sticky; bottom: 0; margin-top: auto; padding: 12px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--bg); }
+.secondary { min-height: 44px; padding: 0 18px; border-radius: 12px; background: var(--fill); font: 500 13px var(--font-mono); }
+.secondary:disabled { color: var(--soft-text); }
+</style>

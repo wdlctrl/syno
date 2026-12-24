@@ -1,6 +1,6 @@
 use tauri::{State, AppHandle, Manager};
-use syno_core::{Activity, SynoCore, TimelineEntry};
-use syno_protocol::{DeviceInfo, Capability, MediaCommand, PhoneControl, Message, ClipboardItem, FileEntry, Conversation, MessageAttachment};
+use syno_core::{Activity, SynoCore, SynoError, TimelineEntry};
+use syno_protocol::{DeviceInfo, Capability, MediaCommand, PhoneControl, Message, ClipboardItem, FileListing, Conversation, MessageAttachment};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
@@ -112,22 +112,33 @@ pub async fn get_clipboard_history(state: State<'_, AppState>, device_id: Uuid, 
 }
 
 #[tauri::command]
-pub async fn list_files(state: State<'_, AppState>, device_id: Uuid, path: String, recursive: bool) -> Result<Vec<FileEntry>, String> {
-    let message = Message::FileListRequest { path, recursive };
-    state.core.send_message(device_id, message).await.map_err(|e| e.to_string())?;
-    Ok(vec![])
+pub async fn list_files(state: State<'_, AppState>, device_id: Uuid, path: String) -> Result<FileListing, String> {
+    state.core.list_files(device_id, &path).await.map_err(explain)
 }
 
+fn explain(e: SynoError) -> String {
+    match e {
+        SynoError::PermissionDenied(reason) => reason,
+        SynoError::NotConnected | SynoError::Transport(_) | SynoError::Session(_) => "não foi possível falar com o telefone".into(),
+        e => e.to_string(),
+    }
+}
+
+/// Baixa um por vez para a pasta dos recebidos. O andamento sai em `file-transfer`.
 #[tauri::command]
-pub async fn download_file(state: State<'_, AppState>, device_id: Uuid, path: String) -> Result<(), String> {
-    let message = Message::FileDownloadRequest { path };
-    state.core.send_message(device_id, message).await.map_err(|e| e.to_string())
+pub async fn download_files(state: State<'_, AppState>, device_id: Uuid, paths: Vec<String>) -> Result<(), String> {
+    for path in paths {
+        let name = path.rsplit('/').next().unwrap_or_default();
+        state.core.download_file(device_id, &path).await.map_err(|e| format!("{name}: {}", explain(e)))?;
+    }
+    Ok(())
 }
 
 /// Abre o seletor do sistema e envia o que for escolhido, um arquivo por vez.
+/// Com `folder`, vão para essa pasta do telefone.
 /// Devolve quantos foram; 0 se nada foi escolhido. O andamento sai em `file-transfer`.
 #[tauri::command]
-pub async fn send_files(app: AppHandle, state: State<'_, AppState>, device_id: Uuid) -> Result<usize, String> {
+pub async fn send_files(app: AppHandle, state: State<'_, AppState>, device_id: Uuid, folder: Option<String>) -> Result<usize, String> {
     let (chosen, choice) = tokio::sync::oneshot::channel();
     app.dialog().file().set_title("Enviar arquivos").pick_files(move |files| {
         let _ = chosen.send(files);
@@ -138,7 +149,10 @@ pub async fn send_files(app: AppHandle, state: State<'_, AppState>, device_id: U
         let path = file.into_path().map_err(|e| e.to_string())?;
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let file = std::fs::File::open(&path).map_err(|e| format!("{name}: {e}"))?;
-        state.core.send_file(device_id, &name, file).await.map_err(|e| format!("{name}: {e}"))?;
+        match &folder {
+            Some(folder) => state.core.send_file_to(device_id, folder, &name, file).await,
+            None => state.core.send_file(device_id, &name, file).await,
+        }.map_err(|e| format!("{name}: {}", explain(e)))?;
     }
     Ok(count)
 }

@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">syno</string>
     <string name="share_label">Enviar ao PC (syno)</string>
+    <string name="copy_label">Copiar no PC (syno)</string>
     <string name="pairing_title">Parear Dispositivo</string>
     <string name="pairing_qr_instruction">Aponte a câmera para o QR code no computador</string>
     <string name="pairing_code_instruction">Ou digite o código de 6 dígitos</string>

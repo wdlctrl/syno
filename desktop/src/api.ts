@@ -117,11 +117,13 @@ export interface PhoneApp {
   version: string;
   icon: string | null;
   updated: string;
+  /** `null` se o syno do telefone for antigo. */
+  installed: string | null;
 }
 
 /** Espelha `TimelineEntry` do núcleo. */
 export type TimelineEntry = { device_id: string; time: string } & (
-  | { kind: 'connected' | 'disconnected' | 'text_sent' | 'text_received' }
+  | { kind: 'connected' | 'disconnected' | 'text_sent' | 'text_received' | 'image_sent' | 'image_received' }
   | { kind: 'file_sent'; name: string }
   | { kind: 'file_received'; name: string; folder: string | null }
   | { kind: 'file_failed'; name: string; incoming: boolean; error: string }
@@ -133,6 +135,8 @@ export function describeEntry(e: TimelineEntry, peer: string): { what: string; i
     case 'disconnected': return { what: `${peer} desconectado`, info: 'Fora de alcance' };
     case 'text_sent': return { what: 'Texto copiado', info: `Enviado para ${peer}` };
     case 'text_received': return { what: 'Texto copiado', info: `Recebido de ${peer}` };
+    case 'image_sent': return { what: 'Imagem copiada', info: `Enviada para ${peer}` };
+    case 'image_received': return { what: 'Imagem copiada', info: `Recebida de ${peer}` };
     case 'file_sent': return { what: e.name, info: `Enviado para ${peer}` };
     case 'file_received': return { what: e.name, info: `Recebido de ${peer}${e.folder ? `, em ${e.folder}` : ''}` };
     case 'file_failed': return { what: e.name, info: `${e.incoming ? 'Não recebido' : 'Não enviado'}: ${e.error}` };

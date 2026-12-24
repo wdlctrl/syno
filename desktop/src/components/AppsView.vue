@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
+import ChoiceBar from './ChoiceBar.vue';
+import { storedChoice } from '../stored';
 import { plain, shortDate, type CapabilityStatus, type DeviceInfo, type PhoneApp } from '../api';
 
 const props = defineProps<{ device: DeviceInfo; online: boolean; capability?: CapabilityStatus; query: string }>();
@@ -10,7 +12,8 @@ const apps = defineModel<PhoneApp[] | null>('apps', { required: true });
 
 const loading = ref(false);
 const error = ref('');
-const recent = ref(false);
+const orders = { name: 'nome', installed: 'instalados', updated: 'atualizados' };
+const order = storedChoice('apps-order', orders, 'name');
 let request = 0;
 
 const ready = computed(() => props.online && !!props.capability?.enabled);
@@ -19,8 +22,15 @@ const rows = computed(() => {
   const q = plain(props.query);
   return (apps.value ?? [])
     .filter((a) => plain(a.name).includes(q))
-    .sort((a, b) => (recent.value ? Date.parse(b.updated) - Date.parse(a.updated) : 0) || names.compare(a.name, b.name));
+    .sort((a, b) => when(b) - when(a) || names.compare(a.name, b.name));
 });
+
+/** Data que vale para a ordem escolhida; os mais novos vêm primeiro. */
+function when(app: PhoneApp): number {
+  const date = dateOf(app);
+  return date ? Date.parse(date) : 0;
+}
+const dateOf = (app: PhoneApp) => (order.value === 'installed' ? app.installed : order.value === 'updated' ? app.updated : null);
 
 const message = computed(() => {
   if (!props.capability) return '';
@@ -62,7 +72,7 @@ onUnmounted(() => { request++; });
       <div class="bar">
         <p class="mono soft">{{ apps ? `${apps.length} apps em ${device.name}` : '' }}</p>
         <div class="tools">
-          <button class="link" @click="recent = !recent">ordem: {{ recent ? 'atualizados' : 'nome' }}</button>
+          <ChoiceBar v-model="order" label="Ordem" :options="orders" />
           <button class="link" :disabled="loading || !online" @click="load">{{ loading && apps ? 'atualizando…' : 'atualizar' }}</button>
         </div>
       </div>
@@ -73,7 +83,7 @@ onUnmounted(() => { request++; });
           <span v-else class="blank" aria-hidden="true"></span>
           <div>
             <p>{{ a.name }}</p>
-            <p class="mono faint">{{ recent ? shortDate(a.updated) : a.version }}</p>
+            <p class="mono faint">{{ order === 'name' ? a.version : dateOf(a) ? shortDate(dateOf(a)!) : 'sem data' }}</p>
           </div>
         </li>
       </ul>
@@ -84,7 +94,7 @@ onUnmounted(() => { request++; });
 <style scoped>
 .apps { min-height: 100%; display: flex; flex-direction: column; border-top: 1px solid var(--fill); }
 .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 24px; min-height: 44px; }
-.tools { display: flex; gap: 0 16px; }
+.tools { display: flex; flex-wrap: wrap; gap: 0 16px; }
 .link:disabled { color: var(--soft-text); }
 ul { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; padding: 6px 0 12px; }
 li { min-width: 0; display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 16px; background: var(--surface); }

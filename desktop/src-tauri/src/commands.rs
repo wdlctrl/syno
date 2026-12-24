@@ -3,11 +3,12 @@ use tauri::{State, AppHandle, Manager};
 use syno_core::{Activity, SynoCore, SynoError, TimelineEntry};
 use syno_protocol::{DeviceInfo, Capability, MediaCommand, PhoneControl, Message, ClipboardItem, FileListing, Conversation, MessageAttachment};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 use std::sync::Arc;
 use std::time::Duration;
-use crate::{notifications::PhoneNotifications, AppState, StatusSnapshot};
+use crate::{clipboard, notifications::PhoneNotifications, AppState, StatusSnapshot};
 
 #[tauri::command]
 pub async fn pair_by_qr(state: State<'_, AppState>, qr_data: Vec<u8>) -> Result<DeviceInfo, String> {
@@ -84,25 +85,41 @@ pub async fn toggle_feature(state: State<'_, AppState>, device_id: Uuid, capabil
     Ok(())
 }
 
-#[tauri::command]
-pub async fn send_clipboard_text(app: AppHandle, state: State<'_, AppState>, device_id: Uuid, content: String) -> Result<(), String> {
-    let message = Message::ClipboardText {
-        content,
-        timestamp: chrono::Utc::now(),
-    };
-    state.core.send_message(device_id, message).await.map_err(|e| e.to_string())?;
-    crate::events::record(&app, &state.core, device_id, Activity::TextSent).await;
-    Ok(())
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Copied {
+    Text,
+    Image,
 }
 
+/// Envia o que está copiado no PC e diz o que era. Só retorna quando o telefone recebeu.
 #[tauri::command]
-pub async fn send_clipboard_image(state: State<'_, AppState>, device_id: Uuid, data: Vec<u8>, mime: String) -> Result<(), String> {
-    let message = Message::ClipboardImage {
-        data,
-        mime,
-        timestamp: chrono::Utc::now(),
+pub async fn send_clipboard(app: AppHandle, state: State<'_, AppState>, device_id: Uuid) -> Result<Copied, String> {
+    let handle = app.clone();
+    // Fora da thread principal: o próprio syno pode ser o dono do clipboard.
+    let (text, image) = tauri::async_runtime::spawn_blocking(move || {
+        match handle.clipboard().read_text() {
+            Ok(text) if !text.is_empty() => (Some(text), None),
+            _ => (None, handle.clipboard().read_image().ok().map(|image| clipboard::encode(&image))),
+        }
+    }).await.map_err(|e| e.to_string())?;
+
+    let timestamp = chrono::Utc::now();
+    let (message, capability, copied, activity) = match (text, image) {
+        (Some(content), _) => (Message::ClipboardText { content, timestamp }, Capability::ClipboardText, Copied::Text, Activity::TextSent),
+        (None, Some(image)) => {
+            let (data, mime) = image.map_err(|e| e.to_string())?;
+            (Message::ClipboardImage { data, mime: mime.into(), timestamp }, Capability::ClipboardImage, Copied::Image, Activity::ImageSent)
+        }
+        (None, None) => return Err("não há texto nem imagem copiados".into()),
     };
-    state.core.send_message(device_id, message).await.map_err(|e| e.to_string())
+    if !state.core.feature_manager().is_enabled(device_id, capability).await {
+        let name = if matches!(copied, Copied::Text) { "Texto copiado" } else { "Imagens copiadas" };
+        return Err(format!("ligue \"{name}\" em recursos, aqui e no telefone"));
+    }
+    state.core.deliver(device_id, message, Duration::from_secs(60)).await.map_err(explain)?;
+    crate::events::record(&app, &state.core, device_id, activity).await;
+    Ok(copied)
 }
 
 #[tauri::command]
@@ -117,6 +134,13 @@ pub async fn list_files(state: State<'_, AppState>, device_id: Uuid, path: Strin
     state.core.list_files(device_id, &path).await.map_err(explain)
 }
 
+/// `data:` pronto para a interface; vazio se o arquivo não tiver miniatura.
+#[tauri::command]
+pub async fn file_thumbnail(state: State<'_, AppState>, device_id: Uuid, path: String) -> Result<Option<String>, String> {
+    let jpeg = state.core.thumbnail(device_id, &path).await.map_err(explain)?;
+    Ok(jpeg.map(|jpeg| format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg))))
+}
+
 #[derive(serde::Serialize)]
 pub struct PhoneApp {
     package: String,
@@ -125,6 +149,7 @@ pub struct PhoneApp {
     /// `data:` pronto para a interface.
     icon: Option<String>,
     updated: chrono::DateTime<chrono::Utc>,
+    installed: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[tauri::command]
@@ -136,6 +161,7 @@ pub async fn list_apps(state: State<'_, AppState>, device_id: Uuid) -> Result<Ve
         version: a.version,
         icon: a.icon.map(|png| format!("data:image/png;base64,{}", STANDARD.encode(png))),
         updated: a.updated,
+        installed: a.installed,
     }).collect())
 }
 

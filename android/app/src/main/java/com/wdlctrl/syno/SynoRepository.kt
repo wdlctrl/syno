@@ -65,6 +65,8 @@ data class Notice(val text: String, val isError: Boolean = false)
 /** Dono do núcleo em Rust; vive enquanto o processo viver. */
 class SynoRepository(private val app: Context) : EventListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** Cada uma abre uma foto inteira: poucas por vez, para não faltar memória. */
+    private val thumbnails = Dispatchers.IO.limitedParallelism(3)
     private val nodeLock = Mutex()
     private var node: SynoNode? = null
     private var pairingJob: Job? = null
@@ -305,13 +307,36 @@ class SynoRepository(private val app: Context) : EventListener {
     fun sendText(text: String) = launch { _notices.emit(deliver(text)) }
 
     /** Envia ao dispositivo selecionado e descreve o resultado. */
-    suspend fun deliver(text: String): Notice = try {
+    suspend fun deliver(text: String): Notice = deliver { node().sendText(it.id, text) }
+
+    /** Nulo se não for possível ler a imagem. */
+    suspend fun openImage(uri: Uri): OutgoingImage? = withContext(Dispatchers.IO) {
+        try {
+            readImage(app, uri)
+        } catch (e: IOException) {
+            Log.w("syno", "imagem ilegível", e)
+            null
+        } catch (e: SecurityException) {
+            Log.w("syno", "imagem sem permissão", e)
+            null
+        }
+    }
+
+    fun sendImage(uri: Uri) {
+        launch { _notices.emit(deliverImage(openImage(uri))) }
+    }
+
+    suspend fun deliverImage(image: OutgoingImage?): Notice =
+        if (image == null) Notice("não foi possível ler a imagem", isError = true)
+        else deliver { node().sendImage(it.id, image.data, image.mime) }
+
+    private suspend fun deliver(send: suspend (Device) -> Unit): Notice = try {
         if (_state.value.devices.isEmpty()) refresh()
         val target = _state.value.selected
         if (target == null) {
             Notice("nenhum dispositivo pareado", isError = true)
         } else {
-            node().sendText(target.id, text)
+            send(target)
             Notice("enviado para ${target.name}")
         }
     } catch (e: SynoException) {
@@ -441,6 +466,17 @@ class SynoRepository(private val app: Context) : EventListener {
                     if (!done) publishNotifications()
                 }
                 is Event.TransferChanged -> {}
+                is Event.ThumbnailRequested -> {
+                    val data = withContext(thumbnails) { node().sharedFile(event.path)?.let { thumbnail(File(it)) } }
+                    node().sendThumbnail(event.deviceId, event.id, data)
+                }
+                is Event.ImageReceived -> try {
+                    withContext(Dispatchers.IO) { copyImage(app, event.data) }
+                    _notices.emit(Notice("imagem recebida, pronta para colar"))
+                } catch (e: IOException) {
+                    Log.w("syno", "imagem não copiada", e)
+                    _notices.emit(Notice("não foi possível copiar a imagem que chegou", isError = true))
+                }
                 is Event.TextReceived -> {
                     withContext(Dispatchers.Main) {
                         app.getSystemService(ClipboardManager::class.java)

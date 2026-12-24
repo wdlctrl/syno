@@ -5,6 +5,8 @@ use chrono::{DateTime, Utc};
 
 pub const PROTOCOL_VERSION: u16 = 1;
 pub const MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
+/// Imagem copiada, com folga para o resto da mensagem.
+pub const MAX_IMAGE_SIZE: usize = 15 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
@@ -61,7 +63,7 @@ impl Capability {
             Self::Pairing, Self::ClipboardText, Self::Battery, Self::FileTransfer,
             Self::Notifications, Self::NotificationReply, Self::NotificationActions, Self::MediaControls,
             Self::FindDevice, Self::PhoneControls, Self::FileManager,
-            Self::PhoneApps,
+            Self::PhoneApps, Self::ClipboardImage,
         ]
     }
 
@@ -213,7 +215,8 @@ pub enum Message {
 
     // Clipboard
     ClipboardText { content: String, timestamp: DateTime<Utc> },
-    ClipboardImage { data: Vec<u8>, mime: String, timestamp: DateTime<Utc> },
+    /// PNG ou JPEG, até `MAX_IMAGE_SIZE`.
+    ClipboardImage { #[serde(with = "serde_bytes")] data: Vec<u8>, mime: String, timestamp: DateTime<Utc> },
     ClipboardHistoryRequest { limit: usize },
     ClipboardHistoryResponse { items: Vec<ClipboardItem> },
 
@@ -225,6 +228,10 @@ pub enum Message {
     /// O arquivo chega em uma stream com o mesmo `id`.
     FileDownloadRequest { id: Uuid, path: String },
     FileDownloadFailed { id: Uuid, error: FileAccessError },
+    /// Só para quem avisou em `FileListing::thumbnails`: versões antigas não conhecem.
+    FileThumbnailRequest { id: Uuid, path: String },
+    /// JPEG pequeno; vazio se o arquivo não tiver miniatura.
+    FileThumbnailResponse { id: Uuid, #[serde(with = "serde_bytes")] data: Option<Vec<u8>> },
     FileDeleteRequest { paths: Vec<String> },
     FileMkdirRequest { path: String },
     FileMoveRequest { from: Vec<String>, to: String },
@@ -372,6 +379,9 @@ pub struct FileListing {
     pub entries: Vec<FileEntry>,
     /// A pasta tem mais do que veio.
     pub truncated: bool,
+    /// Quem mandou sabe responder a `FileThumbnailRequest`.
+    #[serde(default)]
+    pub thumbnails: bool,
 }
 
 /// O texto já serve para mostrar ao usuário do outro lado.
@@ -564,6 +574,9 @@ pub struct AppInfo {
     pub icon: Option<Vec<u8>>,
     pub version: String,
     pub updated: DateTime<Utc>,
+    /// Vazio se o telefone ainda não manda.
+    #[serde(default)]
+    pub installed: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

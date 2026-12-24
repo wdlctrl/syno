@@ -625,6 +625,7 @@ impl TransportManager {
 pub(crate) fn required_capability(message: &Message) -> Option<Capability> {
     match message {
         Message::ClipboardText { .. } => Some(Capability::ClipboardText),
+        Message::ClipboardImage { .. } => Some(Capability::ClipboardImage),
         Message::DeviceStatusRequest | Message::DeviceStatus(_) => Some(Capability::Battery),
         Message::NotificationsRequest
         | Message::NotificationList { .. }
@@ -633,6 +634,8 @@ pub(crate) fn required_capability(message: &Message) -> Option<Capability> {
         Message::FileListRequest { .. }
         | Message::FileListResponse { .. }
         | Message::FileDownloadRequest { .. }
+        | Message::FileThumbnailRequest { .. }
+        | Message::FileThumbnailResponse { .. }
         | Message::FileDownloadFailed { .. } => Some(Capability::FileManager),
         Message::AppListRequest | Message::AppListResponse { .. } => Some(Capability::PhoneApps),
         Message::FindDeviceRing | Message::FindDeviceStop | Message::FindDeviceState { .. } => Some(Capability::FindDevice),

@@ -44,15 +44,18 @@ pub(crate) fn list(root: Option<&Path>, path: &str) -> Result<FileListing> {
     entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
     let truncated = entries.len() > MAX_ENTRIES;
     entries.truncate(MAX_ENTRIES);
-    Ok(FileListing { entries, truncated })
+    Ok(FileListing { entries, truncated, thumbnails: cfg!(target_os = "android") })
+}
+
+/// Caminho real de um arquivo comum.
+pub(crate) fn file(root: Option<&Path>, path: &str) -> Result<PathBuf> {
+    let full = resolve(root, path)?;
+    if std::fs::metadata(&full).map_err(explain)?.is_file() { Ok(full) } else { Err(FileAccessError::NotFound) }
 }
 
 pub(crate) fn open(root: Option<&Path>, path: &str) -> Result<(String, std::fs::File)> {
-    let full = resolve(root, path)?;
-    // Antes de abrir: um pipe travaria à espera de quem escreve.
-    if !std::fs::metadata(&full).map_err(explain)?.is_file() {
-        return Err(FileAccessError::NotFound);
-    }
+    // Só arquivo comum: um pipe travaria à espera de quem escreve.
+    let full = file(root, path)?;
     let name = full.file_name().unwrap_or_default().to_string_lossy().into_owned();
     Ok((name, std::fs::File::open(&full).map_err(explain)?))
 }

@@ -74,6 +74,30 @@
             </intent-filter>
         </activity>
 
+        <!-- Imagem do menu Compartilhar direto para o clipboard do PC, em vez de um arquivo -->
+        <activity-alias
+            android:name=".CopyToPc"
+            android:exported="true"
+            android:label="@string/copy_label"
+            android:targetActivity=".ShareActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Deixa os outros apps colarem a imagem que veio do PC -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_files" />
+        </provider>
+
         <service
             android:name=".SynoService"
             android:exported="false"

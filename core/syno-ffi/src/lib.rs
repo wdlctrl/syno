@@ -15,6 +15,7 @@ uniffi::setup_scaffolding!();
 mod android;
 
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
+const IMAGE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Metade do limite: em CBOR, cada byte de um ícone pode ocupar dois.
 const MAX_ICON_BYTES: usize = syno_protocol::MAX_MESSAGE_SIZE / 2 - 1024 * 1024;
 
@@ -164,6 +165,7 @@ pub struct PhoneApp {
     /// PNG pequeno.
     pub icon: Vec<u8>,
     pub updated_ms: i64,
+    pub installed_ms: i64,
 }
 
 #[derive(uniffi::Enum)]
@@ -182,6 +184,10 @@ pub enum Event {
     PairingLocked,
     ConnectionChanged,
     TextReceived { text: String },
+    /// PNG ou JPEG.
+    ImageReceived { data: Vec<u8> },
+    /// Um PC quer ver um arquivo em miniatura; responda com `send_thumbnail`.
+    ThumbnailRequested { device_id: String, id: String, path: String },
     /// Um PC quer o estado do aparelho agora; responda com `publish_status`.
     StatusRequested,
     TransferChanged { transfer: Transfer },
@@ -363,6 +369,7 @@ impl SynoNode {
                 icon: fits.then_some(a.icon),
                 version: a.version,
                 updated: timestamp(a.updated_ms),
+                installed: Some(timestamp(a.installed_ms)),
             }
         }).collect();
         self.broadcast(Message::AppListResponse { apps }).await
@@ -416,6 +423,32 @@ impl SynoNode {
             core.deliver(id, message, DELIVERY_TIMEOUT).await
         }).await
     }
+
+    /// PNG ou JPEG, até `max_image_size`. Só retorna quando o outro lado recebeu.
+    pub async fn send_image(&self, device_id: String, data: Vec<u8>, mime: String) -> Result<()> {
+        let id = parse_id(&device_id)?;
+        self.run(move |core| async move {
+            let message = Message::ClipboardImage { data, mime, timestamp: chrono::Utc::now() };
+            core.deliver(id, message, IMAGE_TIMEOUT).await
+        }).await
+    }
+
+    /// Caminho real de um arquivo pedido por um PC; nulo se ele não puder ver.
+    pub fn shared_file(&self, path: String) -> Option<String> {
+        self.core.shared_file(&path)?.into_os_string().into_string().ok()
+    }
+
+    pub async fn send_thumbnail(&self, device_id: String, id: String, data: Option<Vec<u8>>) -> Result<()> {
+        let (device_id, id) = (parse_id(&device_id)?, parse_id(&id)?);
+        self.run(move |core| async move {
+            core.send_message(device_id, Message::FileThumbnailResponse { id, data }).await
+        }).await
+    }
+}
+
+#[uniffi::export]
+pub fn max_image_size() -> u64 {
+    syno_protocol::MAX_IMAGE_SIZE as u64
 }
 
 impl SynoNode {
@@ -514,8 +547,14 @@ fn translate(event: CoreEvent) -> Option<Event> {
         CoreEvent::Paired { device } => Some(Event::Paired { name: device.name }),
         CoreEvent::PairingLocked => Some(Event::PairingLocked),
         CoreEvent::Connected { .. } | CoreEvent::Disconnected { .. } => Some(Event::ConnectionChanged),
-        CoreEvent::Message { message, .. } => match *message {
+        CoreEvent::Message { device_id, message } => match *message {
             Message::ClipboardText { content, .. } => Some(Event::TextReceived { text: content }),
+            Message::ClipboardImage { data, .. } => Some(Event::ImageReceived { data }),
+            Message::FileThumbnailRequest { id, path } => Some(Event::ThumbnailRequested {
+                device_id: device_id.to_string(),
+                id: id.to_string(),
+                path,
+            }),
             Message::DeviceStatusRequest => Some(Event::StatusRequested),
             Message::FindDeviceRing => Some(Event::RingRequested),
             Message::FindDeviceStop => Some(Event::RingStopped),

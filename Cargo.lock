@@ -2628,6 +2628,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -5671,6 +5673,7 @@ dependencies = [
  "chrono",
  "dirs 5.0.1",
  "hostname",
+ "image",
  "mime",
  "qrcode",
  "serde",
@@ -5722,6 +5725,7 @@ dependencies = [
  "bytes",
  "chrono",
  "serde",
+ "serde_bytes",
  "serde_cbor",
  "serde_json",
  "thiserror 1.0.69",

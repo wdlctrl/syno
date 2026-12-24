@@ -3,7 +3,7 @@
 O que já existe, o que vem depois e o que ainda precisa ser decidido.
 Criado em 23/12/2026.
 
-O protocolo prevê 43 recursos e **13 funcionam**: pareamento, texto copiado, envio de arquivos, estado do telefone, notificações (ver, usar as ações e responder), controles de mídia, achar o telefone, silêncio e lanterna, linha do tempo, arquivos do telefone e lista de apps. Os outros 30 estão distribuídos nas etapas abaixo. A ordem é uma proposta e pode mudar.
+O protocolo prevê 43 recursos e **14 funcionam**: pareamento, texto e imagens copiados, envio de arquivos, estado do telefone, notificações (ver, usar as ações e responder), controles de mídia, achar o telefone, silêncio e lanterna, linha do tempo, arquivos do telefone e lista de apps. Os outros 29 estão distribuídos nas etapas abaixo. A ordem é uma proposta e pode mudar.
 
 Esforço: **P** pequeno, **M** médio, **G** grande. É uma comparação entre os itens, não um prazo.
 
@@ -53,7 +53,7 @@ Preenche os espaços "em breve" da tela inicial. Notificações e mídia usam a 
 
 - [x] **M** Aba "arquivos": navegar pelas pastas do telefone, baixar e enviar
 - [x] **P** Aba "apps": ver os apps instalados (abrir pelo PC fica na etapa 5)
-- [ ] **P** Imagens copiadas
+- [x] **P** Imagens copiadas
 - [ ] **M** Histórico do clipboard, criptografado e sem senhas
 - [ ] **M** Arquivos do PC no telefone, só nas pastas liberadas
 - [ ] **P** Prateleira: um lugar para deixar itens e pegar depois

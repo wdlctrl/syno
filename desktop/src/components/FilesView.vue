@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
+import ChoiceBar from './ChoiceBar.vue';
+import FileThumb from './FileThumb.vue';
+import { hasThumbnail } from '../thumbnails';
+import { storedChoice } from '../stored';
 import { fileSize, plain, shortDate, type CapabilityStatus, type DeviceInfo, type FileEntry } from '../api';
 
 const PAGE = 200;
@@ -12,11 +16,16 @@ const path = defineModel<string>('path', { required: true });
 
 const entries = ref<FileEntry[]>([]);
 const truncated = ref(false);
+/** O telefone sabe fazer miniaturas; versões antigas, não. */
+const thumbnails = ref(false);
 const loading = ref(false);
 const error = ref('');
 const busy = ref<'download' | 'upload' | null>(null);
 const selected = ref(new Set<string>());
-const recent = ref(false);
+const orders = { name: 'nome', recent: 'recentes' };
+const order = storedChoice('files-order', orders, 'name');
+const views = { list: 'lista', blocks: 'blocos' };
+const view = storedChoice('files-view', views, 'list');
 const hidden = ref(false);
 const shown = ref(PAGE);
 let request = 0;
@@ -34,7 +43,7 @@ const rows = computed(() => {
     .filter((e) => (hidden.value || !e.name.startsWith('.')) && plain(e.name).includes(q))
     .sort((a, b) =>
       Number(b.is_dir) - Number(a.is_dir)
-      || (recent.value ? Date.parse(b.modified ?? '') - Date.parse(a.modified ?? '') || 0 : 0)
+      || (order.value === 'recent' ? Date.parse(b.modified ?? '') - Date.parse(a.modified ?? '') || 0 : 0)
       || names.compare(a.name, b.name));
 });
 const selectedSize = computed(() => entries.value.reduce((sum, e) => sum + (selected.value.has(e.name) ? e.size : 0), 0));
@@ -58,10 +67,11 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const listing = await invoke<{ entries: FileEntry[]; truncated: boolean }>('list_files', { deviceId: props.device.id, path: path.value });
+    const listing = await invoke<{ entries: FileEntry[]; truncated: boolean; thumbnails: boolean }>('list_files', { deviceId: props.device.id, path: path.value });
     if (current !== request) return;
     entries.value = listing.entries;
     truncated.value = listing.truncated;
+    thumbnails.value = listing.thumbnails;
     const there = new Set(listing.entries.map((e) => e.name));
     selected.value = new Set([...selected.value].filter((name) => there.has(name)));
   } catch (e) {
@@ -139,7 +149,8 @@ onUnmounted(() => { request++; });
         </nav>
         <div class="tools">
           <button v-if="hiddenCount" class="link" :aria-pressed="hidden" @click="hidden = !hidden">{{ hidden ? 'esconder ocultos' : `mostrar ocultos, ${hiddenCount}` }}</button>
-          <button class="link" @click="recent = !recent">ordem: {{ recent ? 'recentes' : 'nome' }}</button>
+          <ChoiceBar v-model="view" label="Ver como" :options="views" />
+          <ChoiceBar v-model="order" label="Ordem" :options="orders" />
           <button class="link" :disabled="loading" @click="load">atualizar</button>
         </div>
       </div>
@@ -149,7 +160,7 @@ onUnmounted(() => { request++; });
         <button class="primary" @click="load">tentar de novo</button>
       </div>
       <p v-else-if="!rows.length" class="none">{{ loading ? 'abrindo…' : query ? 'nada encontrado' : hiddenCount ? 'só há itens ocultos' : 'pasta vazia' }}</p>
-      <div v-else class="list" :aria-busy="loading">
+      <div v-else :class="view" :aria-busy="loading">
         <button
           v-for="e in rows.slice(0, shown)"
           :key="e.name"
@@ -158,8 +169,9 @@ onUnmounted(() => { request++; });
           :aria-pressed="e.is_dir ? undefined : selected.has(e.name)"
           @click="clicked(e)"
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="e.is_dir ? 'M3 6h6l2 2h10v11H3z' : selected.has(e.name) ? 'M5 12.5l4.5 4.5L19 7.5' : 'M14 3H6v18h12V7zM14 3v4h4'" /></svg>
-          <span class="name">{{ e.name }}</span>
+          <FileThumb v-if="view === 'blocks' && thumbnails && !e.is_dir && hasThumbnail(e.name)" :key="`${join(e.name)}|${e.modified}`" :device-id="device.id" :path="join(e.name)" :version="`${e.modified}|${e.size}`" :selected="selected.has(e.name)" />
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path :d="e.is_dir ? 'M3 6h6l2 2h10v11H3z' : selected.has(e.name) ? 'M5 12.5l4.5 4.5L19 7.5' : 'M14 3H6v18h12V7zM14 3v4h4'" /></svg>
+          <span class="name" :title="e.name">{{ e.name }}</span>
           <span class="mono size">{{ e.is_dir ? '' : fileSize(e.size) }}</span>
           <span class="mono date">{{ e.modified ? shortDate(e.modified) : '' }}</span>
         </button>
@@ -195,6 +207,15 @@ onUnmounted(() => { request++; });
 .size { width: 76px; text-align: right; }
 .date { width: 104px; text-align: right; }
 .list .link, .list .faint { margin-left: 12px; }
+.blocks { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; padding: 6px 0 12px; }
+.blocks .entry { overflow: hidden; min-width: 0; min-height: 136px; padding: 16px; border-radius: 16px; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 4px; background: var(--surface); }
+.blocks .entry:hover, .blocks .entry.on { background: var(--fill); }
+.blocks .entry svg { width: 32px; height: 32px; margin-bottom: 8px; stroke-width: 1.2; }
+.blocks .name { flex: none; width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.blocks .size, .blocks .date { width: auto; text-align: left; }
+.blocks .size:empty { display: none; }
+.blocks .size { margin-top: auto; }
+.blocks .link, .blocks .faint { grid-column: 1 / -1; justify-self: start; }
 .none, .notice { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 40px 0; text-align: center; font-size: 20px; font-weight: 300; letter-spacing: -0.02em; color: var(--secondary); }
 .notice p { max-width: 560px; }
 .actions { position: sticky; bottom: 0; margin-top: auto; padding: 12px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--bg); }

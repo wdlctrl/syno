@@ -18,15 +18,22 @@ class ShareActivity : Activity() {
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
         if (uris.isEmpty() && text.isNullOrEmpty()) return finish()
 
+        val copying = intent.component?.className?.endsWith(".CopyToPc") == true && uris.size == 1
+
         SynoService.start(this)
         val app = applicationContext
         // O envio continua depois que esta tela fecha.
         CoroutineScope(Dispatchers.Main).launch {
             // A permissão de leitura acaba junto com esta tela: abrir tudo antes de fechar.
-            val files = if (uris.isEmpty()) emptyList() else app.syno.open(uris)
+            val image = if (copying) app.syno.openImage(uris[0]) else null
+            val files = if (uris.isEmpty() || copying) emptyList() else app.syno.open(uris)
             finish()
             app.syno.start().join()
-            val notice = if (uris.isEmpty()) app.syno.deliver(text.orEmpty()) else app.syno.deliverFiles(files, uris.size - files.size)
+            val notice = when {
+                copying -> app.syno.deliverImage(image)
+                uris.isEmpty() -> app.syno.deliver(text.orEmpty())
+                else -> app.syno.deliverFiles(files, uris.size - files.size)
+            }
             Toast.makeText(app, notice.text, Toast.LENGTH_SHORT).show()
         }
     }

@@ -414,6 +414,27 @@ impl SynoCore {
         tokio::time::timeout(ANSWER_TIMEOUT, answer).await.unwrap_or(Err(SynoError::NotConnected))
     }
 
+    /// Miniatura de uma foto ou vídeo do outro dispositivo, se ela existir.
+    pub async fn thumbnail(&self, device_id: Uuid, path: &str) -> Result<Option<Vec<u8>>> {
+        let mut events = self.subscribe();
+        let id = Uuid::new_v4();
+        self.send_message(device_id, Message::FileThumbnailRequest { id, path: path.into() }).await?;
+        let answer = async {
+            loop {
+                match next_answer(&mut events, device_id, Capability::FileManager).await? {
+                    Message::FileThumbnailResponse { id: answered, data } if answered == id => return Ok(data),
+                    _ => {}
+                }
+            }
+        };
+        tokio::time::timeout(ANSWER_TIMEOUT, answer).await.unwrap_or(Err(SynoError::NotConnected))
+    }
+
+    /// Caminho real de um arquivo que o outro lado pediu; nulo se ele não puder ver.
+    pub fn shared_file(&self, path: &str) -> Option<std::path::PathBuf> {
+        browse::file(self.files.shared_root().as_deref(), path).ok()
+    }
+
     /// Apps instalados no outro dispositivo.
     pub async fn list_apps(&self, device_id: Uuid) -> Result<Vec<AppInfo>> {
         self.connect_device(device_id).await?;

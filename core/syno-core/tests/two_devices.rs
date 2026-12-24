@@ -728,10 +728,50 @@ async fn apps_are_listed_only_while_enabled() {
             icon: Some(icon.clone()),
             version: "1".into(),
             updated: chrono::Utc::now(),
+            installed: None,
         }).collect();
         phone.broadcast(Message::AppListResponse { apps }).await;
     };
     let (apps, ()) = tokio::join!(pc.list_apps(phone_id), answer);
     let apps = apps.unwrap();
     assert_eq!((apps.len(), apps[229].icon.as_ref()), (230, Some(&icon)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copied_images_and_thumbnails_need_both_sides() {
+    let (dphone, dpc, storage) = (TempDir::new().unwrap(), TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (phone, pc) = (device("phone", &dphone).await, device("pc", &dpc).await);
+    let phone_id = pair(&phone, &pc).await.id;
+    let pc_id = phone.get_paired_devices().await.unwrap()[0].id;
+    // Do maior tamanho aceito, para provar que cabe em uma mensagem.
+    let picture = noise(syno_protocol::MAX_IMAGE_SIZE as u32);
+    let image = || Message::ClipboardImage { data: picture.clone(), mime: "image/png".into(), timestamp: chrono::Utc::now() };
+
+    assert!(matches!(pc.deliver(phone_id, image(), WAIT).await, Err(SynoError::PermissionDenied(_))));
+    for capability in [Capability::ClipboardImage, Capability::FileManager] {
+        pc.toggle_feature(phone_id, capability, true).await.unwrap();
+    }
+    assert!(matches!(pc.deliver(phone_id, image(), WAIT).await, Err(SynoError::PermissionDenied(_))));
+    assert!(matches!(pc.thumbnail(phone_id, "a.jpg").await, Err(SynoError::PermissionDenied(_))));
+
+    for capability in [Capability::ClipboardImage, Capability::FileManager] {
+        phone.toggle_feature(pc_id, capability, true).await.unwrap();
+    }
+    let mut at_phone = phone.subscribe();
+    pc.deliver(phone_id, image(), WAIT).await.unwrap();
+    assert!(matches!(next_message(&mut at_phone).await, Message::ClipboardImage { data, .. } if data == picture));
+
+    std::fs::write(storage.path().join("a.jpg"), b"foto").unwrap();
+    phone.set_shared_root(Some(storage.path().into()));
+    assert!(phone.shared_file("a.jpg").is_some());
+    assert!(phone.shared_file("../a.jpg").is_none() && phone.shared_file("").is_none());
+    for expected in [Some(vec![200u8; 20_000]), None] {
+        let answer = async {
+            let Message::FileThumbnailRequest { id, path } = next_message(&mut at_phone).await else { panic!("outro pedido") };
+            assert_eq!(path, "a.jpg");
+            phone.send_message(pc_id, Message::FileThumbnailResponse { id, data: expected.clone() }).await.unwrap();
+        };
+        let (thumbnail, ()) = tokio::join!(pc.thumbnail(phone_id, "a.jpg"), answer);
+        assert_eq!(thumbnail.unwrap(), expected);
+    }
 }

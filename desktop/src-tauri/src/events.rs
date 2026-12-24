@@ -6,7 +6,7 @@ use tokio::sync::broadcast::error::RecvError;
 use syno_protocol::{DeviceInfo, Capability, Message, Conversation, ClipboardItem};
 use uuid::Uuid;
 use std::sync::Arc;
-use crate::{media::{self, Players}, notifications::{self, Notifications}, StatusSnapshot, Statuses};
+use crate::{clipboard, media::{self, Players}, notifications::{self, Notifications}, StatusSnapshot, Statuses};
 
 pub fn emit_device_paired(app: &AppHandle, device: &DeviceInfo) {
     let _ = app.emit("device-paired", device);
@@ -113,7 +113,7 @@ pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statu
                             }
                         });
                     }
-                    if let Some((device_id, activity)) = forward(&app, &statuses, &notifications, &players, event) {
+                    if let Some((device_id, activity)) = forward(&app, &core, &statuses, &notifications, &players, event) {
                         record(&app, &core, device_id, activity).await;
                     }
                 }
@@ -137,7 +137,7 @@ pub async fn emit_timeline(app: &AppHandle, core: &SynoCore) {
 }
 
 /// Devolve o que deve entrar na linha do tempo.
-fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, players: &Players, event: CoreEvent) -> Option<(Uuid, Activity)> {
+fn forward(app: &AppHandle, core: &Arc<SynoCore>, statuses: &Statuses, notifications: &Notifications, players: &Players, event: CoreEvent) -> Option<(Uuid, Activity)> {
     match event {
         CoreEvent::Paired { device } => emit_device_paired(app, &device),
         CoreEvent::PairingLocked => {
@@ -174,11 +174,12 @@ fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, 
         CoreEvent::Message { device_id, message } => match *message {
             Message::ClipboardText { content, .. } => match app.clipboard().write_text(content) {
                 Ok(()) => {
-                    let _ = app.emit("clipboard-received", device_id);
+                    let _ = app.emit("clipboard-received", "text");
                     return Some((device_id, Activity::TextReceived));
                 }
                 Err(e) => tracing::warn!("não foi possível gravar o clipboard: {e}"),
             },
+            Message::ClipboardImage { data, .. } => image_received(app, core, device_id, data),
             Message::DeviceStatus(status) => {
                 let snapshot = StatusSnapshot { status, received_at: chrono::Utc::now() };
                 statuses.lock().unwrap().insert(device_id, snapshot.clone());
@@ -201,6 +202,25 @@ fn forward(app: &AppHandle, statuses: &Statuses, notifications: &Notifications, 
         },
     }
     None
+}
+
+/// Abrir uma foto grande demora: fica fora da fila de eventos.
+fn image_received(app: &AppHandle, core: &Arc<SynoCore>, device_id: Uuid, data: Vec<u8>) {
+    let (app, core) = (app.clone(), core.clone());
+    tauri::async_runtime::spawn(async move {
+        let handle = app.clone();
+        let written = tauri::async_runtime::spawn_blocking(move || {
+            anyhow::Ok(handle.clipboard().write_image(&clipboard::decode(&data)?)?)
+        }).await;
+        match written {
+            Ok(Ok(())) => {
+                let _ = app.emit("clipboard-received", "image");
+                record(&app, &core, device_id, Activity::ImageReceived).await;
+            }
+            Ok(Err(e)) => tracing::warn!("imagem copiada não gravada: {e}"),
+            Err(e) => tracing::warn!("imagem copiada não gravada: {e}"),
+        }
+    });
 }
 
 fn finished(transfer: &Transfer) -> Option<Activity> {

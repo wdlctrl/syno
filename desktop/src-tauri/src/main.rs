@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+mod clipboard;
 mod commands;
 mod events;
 mod media;
@@ -124,11 +125,11 @@ async fn main() {
             get_timeline,
             clear_timeline,
             toggle_feature,
-            send_clipboard_text,
-            send_clipboard_image,
+            send_clipboard,
             get_clipboard_history,
             list_files,
             list_apps,
+            file_thumbnail,
             download_files,
             send_files,
             cancel_transfer,

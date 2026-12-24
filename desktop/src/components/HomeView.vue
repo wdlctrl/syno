@@ -25,7 +25,7 @@ const props = defineProps<{
   now: number;
 }>();
 
-const emit = defineEmits<{ clearTimeline: []; sendText: []; sendFiles: []; toggle: [key: string, enabled: boolean]; error: [message: string]; ring: [on: boolean]; control: [change: { Silent: boolean } | { Torch: boolean }] }>();
+const emit = defineEmits<{ clearTimeline: []; sendCopied: []; sendFiles: []; toggle: [key: string, enabled: boolean]; error: [message: string]; ring: [on: boolean]; control: [change: { Silent: boolean } | { Torch: boolean }] }>();
 
 const usedPercent = computed(() => {
   const s = props.status;
@@ -52,7 +52,7 @@ const missing = computed(() => {
   return props.online ? 'Aguardando o telefone enviar o estado.' : 'O estado aparece quando o telefone se conectar.';
 });
 
-const canSend = computed(() => props.online && !!props.capabilities.ClipboardText?.enabled);
+const canSend = computed(() => props.online && (!!props.capabilities.ClipboardText?.enabled || !!props.capabilities.ClipboardImage?.enabled));
 
 const files = computed(() => props.capabilities.FileTransfer);
 const filesHint = computed(() => {
@@ -140,9 +140,9 @@ const controlsMessage = computed(() => {
       </section>
 
       <div class="shortcuts" role="group" aria-label="Atalhos">
-        <button class="shortcut send" :disabled="!canSend" @click="emit('sendText')">
+        <button class="shortcut send" :disabled="!canSend" @click="emit('sendCopied')">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6v3H9zM15 5h3v16H6V5h3M12 17v-6M9.5 13.5L12 11l2.5 2.5" /></svg>
-          Enviar texto copiado
+          Enviar o que copiei
         </button>
         <button class="shortcut" :disabled="!filesReady" @click="filesClicked">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6v18h12V7zM14 3v4h4M12 17v-6M9.5 13.5L12 11l2.5 2.5" /></svg>

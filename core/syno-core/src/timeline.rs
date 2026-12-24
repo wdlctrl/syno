@@ -21,6 +21,8 @@ pub enum Activity {
     Disconnected,
     TextSent,
     TextReceived,
+    ImageSent,
+    ImageReceived,
     FileSent { name: String },
     FileReceived { name: String, folder: Option<String> },
     FileFailed { name: String, incoming: bool, error: String },

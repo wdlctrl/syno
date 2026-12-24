@@ -25,6 +25,7 @@ fun installedApps(context: Context): List<PhoneApp> {
                 version = info.versionName.orEmpty(),
                 icon = icon(packages, name),
                 updatedMs = info.lastUpdateTime,
+                installedMs = info.firstInstallTime,
             )
         } catch (e: PackageManager.NameNotFoundException) {
             // Desinstalado enquanto a lista era montada.

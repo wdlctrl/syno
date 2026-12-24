@@ -3,7 +3,6 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { readText } from '@tauri-apps/plugin-clipboard-manager';
 import AppsView from './components/AppsView.vue';
 import FilesView from './components/FilesView.vue';
 import HomeView from './components/HomeView.vue';
@@ -166,14 +165,12 @@ async function control(change: { Silent: boolean } | { Torch: boolean }) {
   }
 }
 
-async function sendText() {
+async function sendCopied() {
   const device = selected.value;
   if (!device) return;
   try {
-    const content = await readText();
-    if (!content) return notify('Não há texto copiado', true);
-    await invoke('send_clipboard_text', { deviceId: device.id, content });
-    notify('Texto enviado');
+    const kind = await invoke<'text' | 'image'>('send_clipboard', { deviceId: device.id });
+    notify(kind === 'image' ? 'Imagem enviada' : 'Texto enviado');
   } catch (e) {
     notify(`Não foi possível enviar: ${e}`, true);
   }
@@ -328,7 +325,7 @@ onMounted(async () => {
       else ringing.value.delete(payload.deviceId);
     }),
     listen<Transfer>('file-transfer', (e) => transferChanged(e.payload)),
-    listen<string>('clipboard-received', () => notify('Texto recebido')),
+    listen<'text' | 'image'>('clipboard-received', ({ payload }) => notify(payload === 'image' ? 'Imagem recebida, pronta para colar' : 'Texto recebido')),
     listen<TimelineEntry[]>('timeline', (e) => { timeline.value = e.payload; }),
   ]));
   connected.value = new Set(await invoke<string[]>('get_connected_devices'));
@@ -393,7 +390,7 @@ onUnmounted(() => {
         @ring="ring"
         @control="control"
         @clear-timeline="clearTimeline"
-        @send-text="sendText"
+        @send-copied="sendCopied"
         @send-files="sendFiles"
         @toggle="toggle"
         @error="notify($event, true)"

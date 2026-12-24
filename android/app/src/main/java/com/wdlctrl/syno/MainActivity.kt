@@ -95,6 +95,8 @@ class MainActivity : ComponentActivity() {
     /** O Android só deixa ler o clipboard com o app em primeiro plano. */
     private fun sendClipboard() {
         val clip = getSystemService(ClipboardManager::class.java).primaryClip
+        val uri = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        if (uri != null && clip.description.hasMimeType("image/*")) return syno.sendImage(uri)
         val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
         if (text.isNullOrEmpty()) syno.notify("clipboard vazio") else syno.sendText(text)
     }

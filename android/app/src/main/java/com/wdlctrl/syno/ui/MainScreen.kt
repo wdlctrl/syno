@@ -80,7 +80,7 @@ import kotlinx.coroutines.launch
 /** Recursos que dependem do acesso às notificações. */
 val NEEDS_NOTIFICATION_ACCESS = setOf("Notifications", "MediaControls")
 
-private val TABS = listOf("dispositivos", "recursos", "ajustes")
+private val TABS = listOf("dispositivos", "recursos", "prateleira", "ajustes")
 
 @Composable
 fun MainScreen(
@@ -95,6 +95,7 @@ fun MainScreen(
     onOpenAppInfo: () -> Unit,
     onMuteApp: (String, Boolean) -> Unit,
     onSendClipboard: () -> Unit,
+    shelf: ShelfActions,
     onSendFiles: () -> Unit,
     onCancelTransfer: (String) -> Unit,
     onOpenPairing: () -> Unit,
@@ -143,8 +144,9 @@ fun MainScreen(
                         onToggle(key, enabled)
                         // Quem volta da tela do Android encontra a explicação em ajustes.
                         val missing = key in NEEDS_NOTIFICATION_ACCESS && !state.notificationAccess || key == "FileManager" && !state.canBrowse
-                        if (enabled && missing) openTab(2)
+                        if (enabled && missing) openTab(TABS.lastIndex)
                     }
+                    2 -> Shelf(state, query, shelf) { onToggle("Shelf", true) }
                     else -> Settings(state, query, onOpenNotificationAccess, onOpenSilenceAccess, onOpenFileAccess, onOpenAppInfo, onMuteApp)
                 }
             }

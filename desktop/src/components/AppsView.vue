@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
-import ChoiceBar from './ChoiceBar.vue';
+import CycleButton from './CycleButton.vue';
 import { storedChoice } from '../stored';
 import { plain, shortDate, type CapabilityStatus, type DeviceInfo, type PhoneApp } from '../api';
 
@@ -72,7 +72,7 @@ onUnmounted(() => { request++; });
       <div class="bar">
         <p class="mono soft">{{ apps ? `${apps.length} apps em ${device.name}` : '' }}</p>
         <div class="tools">
-          <ChoiceBar v-model="order" label="Ordem" :options="orders" />
+          <CycleButton v-model="order" label="ordem" :options="orders" />
           <button class="link" :disabled="loading || !online" @click="load">{{ loading && apps ? 'atualizando…' : 'atualizar' }}</button>
         </div>
       </div>

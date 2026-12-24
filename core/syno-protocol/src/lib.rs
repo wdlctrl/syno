@@ -63,7 +63,7 @@ impl Capability {
             Self::Pairing, Self::ClipboardText, Self::Battery, Self::FileTransfer,
             Self::Notifications, Self::NotificationReply, Self::NotificationActions, Self::MediaControls,
             Self::FindDevice, Self::PhoneControls, Self::FileManager,
-            Self::PhoneApps, Self::ClipboardImage,
+            Self::PhoneApps, Self::ClipboardImage, Self::Shelf,
         ]
     }
 
@@ -217,6 +217,13 @@ pub enum Message {
     ClipboardText { content: String, timestamp: DateTime<Utc> },
     /// PNG ou JPEG, até `MAX_IMAGE_SIZE`.
     ClipboardImage { #[serde(with = "serde_bytes")] data: Vec<u8>, mime: String, timestamp: DateTime<Utc> },
+    // Prateleira: ver `syno-core/src/shelf.rs`.
+    /// Tudo o que há nela. `answer` marca a resposta a outra lista.
+    ShelfState { items: Vec<ShelfItem>, removed: Vec<(Uuid, DateTime<Utc>)>, answer: bool },
+    /// O arquivo chega em uma stream com o mesmo `id`.
+    ShelfFileRequest { id: Uuid, item: Uuid },
+    ShelfFileMissing { id: Uuid },
+
     ClipboardHistoryRequest { limit: usize },
     ClipboardHistoryResponse { items: Vec<ClipboardItem> },
 
@@ -372,6 +379,22 @@ pub struct FileEntry {
     /// Em bytes; 0 para pastas.
     pub size: u64,
     pub modified: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShelfItem {
+    pub id: Uuid,
+    pub added: DateTime<Utc>,
+    /// Nome do dispositivo onde foi deixado.
+    pub from: String,
+    pub content: ShelfContent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShelfContent {
+    Text { text: String },
+    File { name: String, size: u64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

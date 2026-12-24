@@ -4,6 +4,7 @@
 //! se encontram por mDNS, ou pelos endereços contidos no QR code.
 
 use crate::browse;
+use crate::shelf::Shelf;
 use crate::files::{FileTransfers, Outgoing, Permissions};
 use crate::pairing::*;
 use crate::session::*;
@@ -57,11 +58,12 @@ pub struct TransportManager {
     config: SynoConfig,
     identity: Arc<IdentityManager>,
     trust_store: Arc<TrustStore>,
-    sessions: Arc<SessionManager>,
-    capabilities: Arc<CapabilityMatrix>,
+    pub(crate) sessions: Arc<SessionManager>,
+    pub(crate) capabilities: Arc<CapabilityMatrix>,
     features: Arc<FeatureManager>,
-    files: Arc<FileTransfers>,
-    events: broadcast::Sender<CoreEvent>,
+    pub(crate) files: Arc<FileTransfers>,
+    pub(crate) shelf: Arc<Shelf>,
+    pub(crate) events: broadcast::Sender<CoreEvent>,
     net: RwLock<Option<Net>>,
     pairing: Mutex<Option<PairingWindow>>,
     /// Evita discar duas vezes ao mesmo tempo para o mesmo dispositivo.
@@ -77,6 +79,7 @@ impl TransportManager {
         capabilities: Arc<CapabilityMatrix>,
         features: Arc<FeatureManager>,
         files: Arc<FileTransfers>,
+        shelf: Arc<Shelf>,
         events: broadcast::Sender<CoreEvent>,
     ) -> Self {
         Self {
@@ -87,6 +90,7 @@ impl TransportManager {
             capabilities,
             features,
             files,
+            shelf,
             events,
             net: RwLock::new(None),
             pairing: Mutex::new(None),
@@ -488,6 +492,9 @@ impl TransportManager {
             return Ok(());
         }
         tokio::spawn(self.clone().accept_files(session.clone()));
+        let device_id = session.device_id;
+        let sharing = self.clone();
+        tokio::spawn(async move { sharing.share_shelf(device_id).await });
         let this = self.clone();
         tokio::spawn(async move {
             loop {
@@ -516,6 +523,7 @@ impl TransportManager {
                 let permissions = Permissions {
                     transfer: this.is_active(device_id, Capability::FileTransfer).await,
                     browse: this.is_active(device_id, Capability::FileManager).await,
+                    shelf: this.is_active(device_id, Capability::Shelf).await,
                 };
                 if let Err(e) = this.files.receive(send, recv, device_id, permissions).await {
                     tracing::debug!("recebimento encerrado: {e}");
@@ -537,6 +545,14 @@ impl TransportManager {
                     let message = match message {
                         Message::FileListRequest { id, path } => {
                             tokio::spawn(self.clone().answer_list(session.clone(), id, path));
+                            return Ok(());
+                        }
+                        Message::ShelfState { items, removed, answer } => {
+                            tokio::spawn(self.clone().receive_shelf(device_id, items, removed, answer));
+                            return Ok(());
+                        }
+                        Message::ShelfFileRequest { id, item } => {
+                            tokio::spawn(self.clone().answer_shelf_file(session.clone(), id, item));
                             return Ok(());
                         }
                         Message::FileDownloadRequest { id, path } => {
@@ -577,7 +593,7 @@ impl TransportManager {
                     return;
                 }
             };
-            let outgoing = Outgoing { id, name, requested: true, folder: None };
+            let outgoing = Outgoing { id, name, requested: true, folder: None, quiet: false };
             if let Err(e) = self.send_file(session.device_id, Capability::FileManager, outgoing, file).await {
                 tracing::debug!("arquivo pedido não foi: {e}");
             }
@@ -625,6 +641,7 @@ impl TransportManager {
 pub(crate) fn required_capability(message: &Message) -> Option<Capability> {
     match message {
         Message::ClipboardText { .. } => Some(Capability::ClipboardText),
+        Message::ShelfState { .. } | Message::ShelfFileRequest { .. } | Message::ShelfFileMissing { .. } => Some(Capability::Shelf),
         Message::ClipboardImage { .. } => Some(Capability::ClipboardImage),
         Message::DeviceStatusRequest | Message::DeviceStatus(_) => Some(Capability::Battery),
         Message::NotificationsRequest

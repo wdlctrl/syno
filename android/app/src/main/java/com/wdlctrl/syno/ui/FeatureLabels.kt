@@ -41,7 +41,7 @@ fun featureLabel(key: String): String = when (key) {
     "FindDevice" -> "Encontrar dispositivo"
     "Timeline" -> "Linha do tempo"
     "CommandPalette" -> "Paleta de comandos"
-    "Shelf" -> "Prateleira (clipboard)"
+    "Shelf" -> "Prateleira"
     "ConnectionDoctor" -> "Diagnóstico de conexão"
     else -> key
 }

@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 mod clipboard;
 mod commands;
+mod shelf;
 mod events;
 mod media;
 mod notifications;
@@ -126,6 +127,12 @@ async fn main() {
             clear_timeline,
             toggle_feature,
             send_clipboard,
+            get_shelf,
+            shelve_copied,
+            shelve_files,
+            copy_from_shelf,
+            save_from_shelf,
+            unshelve,
             get_clipboard_history,
             list_files,
             list_apps,

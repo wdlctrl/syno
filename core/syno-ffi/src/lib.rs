@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use syno_core::{CoreEvent, FileError, SynoConfig, SynoCore, SynoError, TransferState};
-use syno_protocol::{AppInfo, Capability, DeviceInfo, DeviceStatus, Media, MediaCommand, Message, Notification, NotificationAction, PhoneControl, Platform};
+use syno_protocol::{AppInfo, Capability, DeviceInfo, DeviceStatus, Media, MediaCommand, Message, Notification, NotificationAction, PhoneControl, Platform, ShelfContent};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -206,6 +206,21 @@ pub enum Event {
     AppsRequested,
     SilentChanged { on: bool },
     TorchChanged { on: bool },
+    /// Leia de novo com `shelf`.
+    ShelfChanged,
+}
+
+#[derive(uniffi::Record)]
+pub struct ShelfItem {
+    pub id: String,
+    pub added_ms: i64,
+    pub from: String,
+    pub text: Option<String>,
+    /// Só em arquivos.
+    pub name: Option<String>,
+    pub size: u64,
+    /// Nulo enquanto o arquivo não chegar.
+    pub path: Option<String>,
 }
 
 /// Chamado em uma thread do Rust.
@@ -390,19 +405,9 @@ impl SynoNode {
     /// Assume o descritor, que é fechado aqui dê certo ou não. Só retorna quando
     /// o outro lado gravou o arquivo.
     pub async fn send_file(&self, device_id: String, name: String, descriptor: i32) -> Result<()> {
-        #[cfg(unix)]
-        {
-            use std::os::fd::FromRawFd;
-            // SAFETY: o app entrega um descritor destacado com `detachFd`, que ninguém mais fecha.
-            let file = unsafe { std::fs::File::from_raw_fd(descriptor) };
-            let id = parse_id(&device_id)?;
-            self.run(move |core| async move { core.send_file(id, &name, file).await }).await
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (device_id, name, descriptor);
-            Err(SynoException::Failed("não suportado neste sistema".into()))
-        }
+        let file = open_descriptor(descriptor)?;
+        let id = parse_id(&device_id)?;
+        self.run(move |core| async move { core.send_file(id, &name, file).await }).await
     }
 
     /// Pasta que os PCs com o recurso ligado podem ver; nula enquanto faltar a permissão.
@@ -431,6 +436,46 @@ impl SynoNode {
             let message = Message::ClipboardImage { data, mime, timestamp: chrono::Utc::now() };
             core.deliver(id, message, IMAGE_TIMEOUT).await
         }).await
+    }
+
+    pub async fn shelf(&self) -> Result<Vec<ShelfItem>> {
+        self.run(|core| async move {
+            Ok(core.shelf().await.into_iter().map(|e| {
+                let (text, name, size) = match e.item.content {
+                    ShelfContent::Text { text } => (Some(text), None, 0),
+                    ShelfContent::File { name, size } => (None, Some(name), size),
+                };
+                ShelfItem {
+                    id: e.item.id.to_string(),
+                    added_ms: e.item.added.timestamp_millis(),
+                    from: e.item.from,
+                    text,
+                    name,
+                    size,
+                    path: e.path.map(|p| p.to_string_lossy().into_owned()),
+                }
+            }).collect())
+        }).await
+    }
+
+    pub async fn shelve_text(&self, text: String) -> Result<()> {
+        self.run(move |core| async move { core.shelve_text(text).await }).await
+    }
+
+    pub async fn shelve_file(&self, name: String, descriptor: i32) -> Result<()> {
+        let file = open_descriptor(descriptor)?;
+        self.run(move |core| async move { core.shelve_file(&name, file).await }).await
+    }
+
+    /// Copia para a pasta dos recebidos e devolve onde ficou.
+    pub async fn save_from_shelf(&self, id: String) -> Result<String> {
+        let id = parse_id(&id)?;
+        self.run(move |core| async move { Ok(core.save_from_shelf(id).await?.to_string_lossy().into_owned()) }).await
+    }
+
+    pub async fn unshelve(&self, id: String) -> Result<()> {
+        let id = parse_id(&id)?;
+        self.run(move |core| async move { core.unshelve(id).await }).await
     }
 
     /// Caminho real de um arquivo pedido por um PC; nulo se ele não puder ver.
@@ -538,6 +583,18 @@ fn timestamp(ms: i64) -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::from_timestamp_millis(ms).unwrap_or_else(chrono::Utc::now)
 }
 
+#[cfg(unix)]
+fn open_descriptor(descriptor: i32) -> Result<std::fs::File> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: o app entrega um descritor destacado com `detachFd`, que ninguém mais fecha.
+    Ok(unsafe { std::fs::File::from_raw_fd(descriptor) })
+}
+
+#[cfg(not(unix))]
+fn open_descriptor(_: i32) -> Result<std::fs::File> {
+    Err(SynoException::Failed("não suportado neste sistema".into()))
+}
+
 fn parse_id(id: &str) -> Result<Uuid> {
     id.parse().map_err(|_| SynoException::Failed("dispositivo inválido".into()))
 }
@@ -569,6 +626,7 @@ fn translate(event: CoreEvent) -> Option<Event> {
             Message::NotificationAction { id, action_id, reply } => Some(Event::NotificationActed { id, action_id, reply }),
             _ => None,
         },
+        CoreEvent::ShelfChanged => Some(Event::ShelfChanged),
         CoreEvent::Transfer(t) => Some(Event::TransferChanged {
             transfer: Transfer {
                 id: t.id.to_string(),

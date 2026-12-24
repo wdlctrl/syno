@@ -6,7 +6,7 @@ use tokio::sync::broadcast::error::RecvError;
 use syno_protocol::{DeviceInfo, Capability, Message, Conversation, ClipboardItem};
 use uuid::Uuid;
 use std::sync::Arc;
-use crate::{clipboard, media::{self, Players}, notifications::{self, Notifications}, StatusSnapshot, Statuses};
+use crate::{clipboard, shelf, media::{self, Players}, notifications::{self, Notifications}, StatusSnapshot, Statuses};
 
 pub fn emit_device_paired(app: &AppHandle, device: &DeviceInfo) {
     let _ = app.emit("device-paired", device);
@@ -160,6 +160,12 @@ fn forward(app: &AppHandle, core: &Arc<SynoCore>, statuses: &Statuses, notificat
                 players.forget(device_id);
             }
             emit_capability_changed(app, device_id, capability, false);
+        }
+        CoreEvent::ShelfChanged => {
+            let (app, core) = (app.clone(), core.clone());
+            tauri::async_runtime::spawn(async move {
+                let _ = app.emit("shelf", shelf::items(&core).await);
+            });
         }
         CoreEvent::Transfer(transfer) => {
             if transfer.incoming && !transfer.requested && matches!(transfer.state, TransferState::Done { .. }) {

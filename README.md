@@ -23,7 +23,7 @@ syno/
 
 ## Status
 
-Working between PCs and Android on the same network: pairing by code or QR, reconnection, text and image clipboard, files both ways, phone status on the PC (battery, storage, memory, temperature, Wi-Fi signal), and phone notifications on the PC, with dismiss, actions and replies, media controls for what is playing on the phone, ringing the phone to find it, silent mode and flashlight, browsing the phone’s folders to download and upload files, and seeing the apps installed on the phone. Everything else under Features is planned. Early Android drafts for those features are kept, unbuilt, in `android/_esboco/`.
+Working between PCs and Android on the same network: pairing by code or QR, reconnection, text and image clipboard, files both ways, phone status on the PC (battery, storage, memory, temperature, Wi-Fi signal), and phone notifications on the PC, with dismiss, actions and replies, media controls for what is playing on the phone, ringing the phone to find it, silent mode and flashlight, browsing the phone’s folders to download and upload files, seeing the apps installed on the phone, and a shelf of texts and files kept on every device that has it on. Everything else under Features is planned. Early Android drafts for those features are kept, unbuilt, in `android/_esboco/`.
 
 ## Features
 

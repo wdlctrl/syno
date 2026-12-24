@@ -66,12 +66,22 @@ pub(crate) struct Outgoing {
     pub name: String,
     pub requested: bool,
     pub folder: Option<String>,
+    /// Não aparece na lista de transferências.
+    pub quiet: bool,
 }
 
 /// O que o dispositivo pode fazer agora.
 pub(crate) struct Permissions {
     pub transfer: bool,
     pub browse: bool,
+    pub shelf: bool,
+}
+
+/// O que combinamos com quem vai mandar um arquivo pedido.
+struct Request {
+    progress: mpsc::UnboundedSender<Fetch>,
+    /// Só para a prateleira: onde gravar e o tamanho que o arquivo tem de ter.
+    shelf: Option<(PathBuf, u64)>,
 }
 
 /// Como anda um arquivo que pedimos.
@@ -165,7 +175,7 @@ pub struct FileTransfers {
     events: broadcast::Sender<CoreEvent>,
     active: Mutex<HashMap<Uuid, Active>>,
     incoming: Mutex<Incoming>,
-    expected: Mutex<HashMap<IncomingKey, mpsc::UnboundedSender<Fetch>>>,
+    expected: Mutex<HashMap<IncomingKey, Request>>,
     /// O que os outros dispositivos podem ver; vazio enquanto não houver permissão.
     shared_root: Mutex<Option<PathBuf>>,
 }
@@ -185,21 +195,40 @@ impl FileTransfers {
     }
 
     pub(crate) fn expect(&self, device_id: Uuid, id: Uuid) -> Expected<'_> {
+        self.expect_file((device_id, id), None)
+    }
+
+    /// Grava em `dir`, sem aparecer na lista de transferências.
+    pub(crate) fn expect_on_shelf(&self, device_id: Uuid, id: Uuid, dir: PathBuf, size: u64) -> Expected<'_> {
+        self.expect_file((device_id, id), Some((dir, size)))
+    }
+
+    fn expect_file(&self, key: IncomingKey, shelf: Option<(PathBuf, u64)>) -> Expected<'_> {
         let (sender, progress) = mpsc::unbounded_channel();
-        let key = (device_id, id);
-        self.expected.lock().unwrap().insert(key, sender);
+        self.expected.lock().unwrap().insert(key, Request { progress: sender, shelf });
         Expected { owner: self, key, progress }
     }
 
     fn tell(&self, key: &IncomingKey, fetch: Fetch) {
         if let Some(waiting) = self.expected.lock().unwrap().get(key) {
-            let _ = waiting.send(fetch);
+            let _ = waiting.progress.send(fetch);
         }
+    }
+
+    fn shelf_request(&self, offer: &Offer, key: &IncomingKey) -> Option<(PathBuf, u64)> {
+        self.expected.lock().unwrap().get(key).filter(|_| offer.requested)?.shelf.clone()
     }
 
     /// Onde gravar, ou por que não.
     async fn destination(&self, offer: &Offer, key: &IncomingKey, permissions: &Permissions) -> std::result::Result<PathBuf, FileError> {
-        let allowed = if offer.requested {
+        let shelf = self.shelf_request(offer, key);
+        let allowed = if let Some((dir, size)) = shelf {
+            return match permissions.shelf {
+                true if offer.size == size => Ok(dir),
+                true => Err(FileError::Changed),
+                false => Err(FileError::Disabled),
+            };
+        } else if offer.requested {
             permissions.browse && self.expected.lock().unwrap().contains_key(key)
         } else if offer.folder.is_some() {
             permissions.browse
@@ -254,7 +283,7 @@ impl FileTransfers {
             incoming: false,
             requested: outgoing.requested,
             state: TransferState::Active,
-        });
+        }, outgoing.quiet);
         let result = self.send_until_done(connection, reconnect, &mut source, &mut job).await;
         job.finish(result.clone().map(|()| None));
         result.map_err(Into::into)
@@ -308,6 +337,7 @@ impl FileTransfers {
         let offer: Offer = timeout(REPLY_TIMEOUT, read_frame(&mut recv, MAX_FRAME)).await
             .map_err(|_| FileError::Disconnected)??;
         let key = (device_id, offer.id);
+        let quiet = self.shelf_request(&offer, &key).is_some();
         let destination = self.destination(&offer, &key, &permissions).await;
         let mut resumes = {
             let mut incoming = self.incoming.lock().unwrap();
@@ -341,7 +371,7 @@ impl FileTransfers {
             incoming: true,
             requested: offer.requested,
             state: TransferState::Active,
-        });
+        }, quiet);
         let mut streams = (send, recv);
         let result = self.receive_until_done(dir, &mut streams, resumes, &mut job).await;
         let reply = match &result {
@@ -576,7 +606,7 @@ fn remove_stale_parts(dir: &Path) {
 }
 
 /// Cria um arquivo vazio com um nome livre, sem nunca sobrescrever outro.
-fn reserve(dir: &Path, name: &str) -> io::Result<PathBuf> {
+pub(crate) fn reserve(dir: &Path, name: &str) -> io::Result<PathBuf> {
     let (stem, extension) = split_extension(name);
     for n in 0..10_000 {
         let path = dir.join(if n == 0 { name.to_string() } else { format!("{stem} ({n}){extension}") });
@@ -597,7 +627,7 @@ fn split_extension(name: &str) -> (&str, &str) {
 }
 
 /// O nome vem do outro lado: vira um nome simples, válido em qualquer sistema.
-fn safe_name(name: &str) -> String {
+pub(crate) fn safe_name(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let name: String = name.chars()
         // Os invisíveis de direção de texto servem para disfarçar a extensão.
@@ -623,6 +653,7 @@ fn safe_name(name: &str) -> String {
 struct Job<'a> {
     owner: &'a FileTransfers,
     transfer: Transfer,
+    quiet: bool,
     cancel: Arc<Notify>,
     reported: Instant,
     /// Bytes que passaram por aqui, somando todas as tentativas.
@@ -630,11 +661,11 @@ struct Job<'a> {
 }
 
 impl<'a> Job<'a> {
-    fn start(owner: &'a FileTransfers, transfer: Transfer) -> Self {
+    fn start(owner: &'a FileTransfers, transfer: Transfer, quiet: bool) -> Self {
         let device_id = transfer.device_id;
         let cancel = Arc::new(Notify::new());
         owner.active.lock().unwrap().insert(transfer.id, Active { device_id, cancel: cancel.clone() });
-        let job = Self { owner, transfer, cancel, reported: Instant::now(), moved: 0 };
+        let job = Self { owner, transfer, quiet, cancel, reported: Instant::now(), moved: 0 };
         job.report();
         job
     }
@@ -670,7 +701,9 @@ impl<'a> Job<'a> {
     }
 
     fn report(&self) {
-        let _ = self.owner.events.send(CoreEvent::Transfer(self.transfer.clone()));
+        if !self.quiet {
+            let _ = self.owner.events.send(CoreEvent::Transfer(self.transfer.clone()));
+        }
     }
 }
 
@@ -747,7 +780,7 @@ mod tests {
         tokio::spawn(async move {
             while let Ok((send, recv)) = receiver.accept_bi().await {
                 let files = files.clone();
-                tokio::spawn(async move { files.receive(send, recv, device, Permissions { transfer: true, browse: false }).await });
+                tokio::spawn(async move { files.receive(send, recv, device, Permissions { transfer: true, browse: false, shelf: false }).await });
             }
         });
         (sender, [us, them])
@@ -763,7 +796,7 @@ mod tests {
         std::fs::write(&source, "oi").unwrap();
         let files = FileTransfers::new(unused.path().into(), Duration::from_secs(20), broadcast::channel(64).0);
         let reconnect = || async { Ok(alive.clone()) };
-        files.send(dead, reconnect, Uuid::new_v4(), Outgoing { id: Uuid::new_v4(), name: "a.txt".into(), requested: false, folder: None }, std::fs::File::open(source).unwrap()).await.unwrap();
+        files.send(dead, reconnect, Uuid::new_v4(), Outgoing { id: Uuid::new_v4(), name: "a.txt".into(), requested: false, folder: None, quiet: false }, std::fs::File::open(source).unwrap()).await.unwrap();
         assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"oi");
     }
 

@@ -775,3 +775,67 @@ async fn copied_images_and_thumbnails_need_both_sides() {
         assert_eq!(thumbnail.unwrap(), expected);
     }
 }
+
+/// Espera a prateleira ficar como pedido.
+async fn shelf_until(core: &SynoCore, done: impl Fn(&[syno_core::ShelfEntry]) -> bool) -> Vec<syno_core::ShelfEntry> {
+    timeout(WAIT, async {
+        loop {
+            let entries = core.shelf().await;
+            if done(&entries) {
+                return entries;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+    }).await.expect("a prateleira não ficou como esperado")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shelf_is_the_same_on_both_devices() {
+    let (dphone, dpc) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (phone, pc) = (device("phone", &dphone).await, device("pc", &dpc).await);
+    let phone_id = pair(&phone, &pc).await.id;
+    let pc_id = phone.get_paired_devices().await.unwrap()[0].id;
+    let photo = noise(3_000_000);
+
+    // Deixados com o recurso desligado: ficam só onde estão.
+    pc.shelve_text("do pc".into()).await.unwrap();
+    phone.shelve_file("foto.jpg", file_with(&dphone, "origem", &photo)).await.unwrap();
+    pc.toggle_feature(phone_id, Capability::Shelf, true).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!((pc.shelf().await.len(), phone.shelf().await.len()), (1, 1));
+
+    // Ligar no segundo junta as duas; o arquivo vem sozinho, sem virar transferência.
+    let mut events = pc.subscribe();
+    phone.toggle_feature(pc_id, Capability::Shelf, true).await.unwrap();
+    let at_pc = shelf_until(&pc, |s| s.len() == 2 && s.iter().any(|e| e.path.is_some())).await;
+    assert_eq!(shelf_until(&phone, |s| s.len() == 2).await.len(), 2);
+    let file = at_pc.iter().find(|e| e.path.is_some()).unwrap();
+    assert!(file.item.from == "phone" && std::fs::read(file.path.as_ref().unwrap()).unwrap() == photo);
+    while let Ok(event) = events.try_recv() {
+        assert!(!matches!(event, CoreEvent::Transfer(_)));
+    }
+    assert!(received(&dpc).is_empty());
+
+    let saved = pc.save_from_shelf(file.item.id).await.unwrap();
+    assert!(saved.ends_with("recebidos/foto.jpg") && std::fs::read(saved).unwrap() == photo);
+
+    // Tirar em um tira do outro, com o arquivo junto.
+    let path = file.path.clone().unwrap();
+    phone.unshelve(file.item.id).await.unwrap();
+    shelf_until(&pc, |s| s.len() == 1).await;
+    assert!(!path.exists());
+
+    // O que mudou longe um do outro se acerta na volta, inclusive depois de reabrir.
+    pc.stop().await.unwrap();
+    phone.unshelve(phone.shelf().await[0].item.id).await.unwrap();
+    phone.shelve_text("de longe".into()).await.unwrap();
+    assert!(phone.shelve_text("  ".into()).await.is_err());
+    pc.start().await.unwrap();
+    phone.stop().await.unwrap();
+    phone.start().await.unwrap();
+    let addr = phone.transport().local_addr().await.unwrap();
+    pc.transport().remember_addr(addr).await.unwrap();
+    pc.connect_device(phone_id).await.unwrap();
+    let back = shelf_until(&pc, |s| s.len() == 1 && s[0].item.from == "phone").await;
+    assert!(matches!(&back[0].item.content, syno_protocol::ShelfContent::Text { text } if text == "de longe"));
+}

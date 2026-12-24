@@ -121,6 +121,20 @@ export interface PhoneApp {
   installed: string | null;
 }
 
+/** Espelha `ShelfItem` do backend. */
+export interface ShelfItem {
+  id: string;
+  added: string;
+  from: string;
+  text: string | null;
+  /** Só em arquivos. */
+  name: string | null;
+  size: number;
+  image: boolean;
+  /** O conteúdo já está neste PC. */
+  ready: boolean;
+}
+
 /** Espelha `TimelineEntry` do núcleo. */
 export type TimelineEntry = { device_id: string; time: string } & (
   | { kind: 'connected' | 'disconnected' | 'text_sent' | 'text_received' | 'image_sent' | 'image_received' }

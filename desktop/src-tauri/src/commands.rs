@@ -1,14 +1,14 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use tauri::{State, AppHandle, Manager};
 use syno_core::{Activity, SynoCore, SynoError, TimelineEntry};
-use syno_protocol::{DeviceInfo, Capability, MediaCommand, PhoneControl, Message, ClipboardItem, FileListing, Conversation, MessageAttachment};
+use syno_protocol::{DeviceInfo, ShelfContent, Capability, MediaCommand, PhoneControl, Message, ClipboardItem, FileListing, Conversation, MessageAttachment};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 use std::sync::Arc;
 use std::time::Duration;
-use crate::{clipboard, notifications::PhoneNotifications, AppState, StatusSnapshot};
+use crate::{clipboard, shelf::{self, ShelfItem}, notifications::PhoneNotifications, AppState, StatusSnapshot};
 
 #[tauri::command]
 pub async fn pair_by_qr(state: State<'_, AppState>, qr_data: Vec<u8>) -> Result<DeviceInfo, String> {
@@ -92,26 +92,31 @@ pub enum Copied {
     Image,
 }
 
+enum Contents {
+    Text(String),
+    Image(Vec<u8>, &'static str),
+}
+
+async fn read_copied(app: &AppHandle) -> Result<Contents, String> {
+    let app = app.clone();
+    // Fora da thread principal: o próprio syno pode ser o dono do clipboard.
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(text) = app.clipboard().read_text().ok().filter(|text| !text.is_empty()) {
+            return Ok(Contents::Text(text));
+        }
+        let image = app.clipboard().read_image().map_err(|_| "não há texto nem imagem copiados".to_string())?;
+        let (data, mime) = clipboard::encode(&image).map_err(|e| e.to_string())?;
+        Ok(Contents::Image(data, mime))
+    }).await.map_err(|e| e.to_string())?
+}
+
 /// Envia o que está copiado no PC e diz o que era. Só retorna quando o telefone recebeu.
 #[tauri::command]
 pub async fn send_clipboard(app: AppHandle, state: State<'_, AppState>, device_id: Uuid) -> Result<Copied, String> {
-    let handle = app.clone();
-    // Fora da thread principal: o próprio syno pode ser o dono do clipboard.
-    let (text, image) = tauri::async_runtime::spawn_blocking(move || {
-        match handle.clipboard().read_text() {
-            Ok(text) if !text.is_empty() => (Some(text), None),
-            _ => (None, handle.clipboard().read_image().ok().map(|image| clipboard::encode(&image))),
-        }
-    }).await.map_err(|e| e.to_string())?;
-
     let timestamp = chrono::Utc::now();
-    let (message, capability, copied, activity) = match (text, image) {
-        (Some(content), _) => (Message::ClipboardText { content, timestamp }, Capability::ClipboardText, Copied::Text, Activity::TextSent),
-        (None, Some(image)) => {
-            let (data, mime) = image.map_err(|e| e.to_string())?;
-            (Message::ClipboardImage { data, mime: mime.into(), timestamp }, Capability::ClipboardImage, Copied::Image, Activity::ImageSent)
-        }
-        (None, None) => return Err("não há texto nem imagem copiados".into()),
+    let (message, capability, copied, activity) = match read_copied(&app).await? {
+        Contents::Text(content) => (Message::ClipboardText { content, timestamp }, Capability::ClipboardText, Copied::Text, Activity::TextSent),
+        Contents::Image(data, mime) => (Message::ClipboardImage { data, mime: mime.into(), timestamp }, Capability::ClipboardImage, Copied::Image, Activity::ImageSent),
     };
     if !state.core.feature_manager().is_enabled(device_id, capability).await {
         let name = if matches!(copied, Copied::Text) { "Texto copiado" } else { "Imagens copiadas" };
@@ -186,6 +191,13 @@ pub async fn download_files(state: State<'_, AppState>, device_id: Uuid, paths: 
 /// Abre o seletor do sistema e envia o que for escolhido, um arquivo por vez.
 /// Com `folder`, vão para essa pasta do telefone.
 /// Devolve quantos foram; 0 se nada foi escolhido. O andamento sai em `file-transfer`.
+fn open_chosen(file: tauri_plugin_dialog::FilePath) -> Result<(String, std::fs::File), String> {
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let file = std::fs::File::open(&path).map_err(|e| format!("{name}: {e}"))?;
+    Ok((name, file))
+}
+
 #[tauri::command]
 pub async fn send_files(app: AppHandle, state: State<'_, AppState>, device_id: Uuid, folder: Option<String>) -> Result<usize, String> {
     let (chosen, choice) = tokio::sync::oneshot::channel();
@@ -195,9 +207,7 @@ pub async fn send_files(app: AppHandle, state: State<'_, AppState>, device_id: U
     let files = choice.await.ok().flatten().unwrap_or_default();
     let count = files.len();
     for file in files {
-        let path = file.into_path().map_err(|e| e.to_string())?;
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let file = std::fs::File::open(&path).map_err(|e| format!("{name}: {e}"))?;
+        let (name, file) = open_chosen(file)?;
         match &folder {
             Some(folder) => state.core.send_file_to(device_id, folder, &name, file).await,
             None => state.core.send_file(device_id, &name, file).await,
@@ -389,4 +399,64 @@ pub async fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> 
     }
     let autostart = app.autolaunch();
     if enabled { autostart.enable() } else { autostart.disable() }.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_shelf(state: State<'_, AppState>) -> Result<Vec<ShelfItem>, String> {
+    Ok(shelf::items(&state.core).await)
+}
+
+#[tauri::command]
+pub async fn shelve_copied(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    match read_copied(&app).await? {
+        Contents::Text(text) => state.core.shelve_text(text).await,
+        Contents::Image(data, mime) => {
+            let time = chrono::Local::now().format("%d-%m-%Y %Hh%M");
+            let name = format!("imagem {time}.{}", if mime == "image/png" { "png" } else { "jpg" });
+            let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
+            std::io::Write::write_all(&mut file, &data).map_err(|e| e.to_string())?;
+            std::io::Seek::rewind(&mut file).map_err(|e| e.to_string())?;
+            state.core.shelve_file(&name, file).await
+        }
+    }.map_err(explain)
+}
+
+/// Devolve quantos foram escolhidos.
+#[tauri::command]
+pub async fn shelve_files(app: AppHandle, state: State<'_, AppState>) -> Result<usize, String> {
+    let (chosen, choice) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_title("Deixar na prateleira").pick_files(move |files| {
+        let _ = chosen.send(files);
+    });
+    let files = choice.await.ok().flatten().unwrap_or_default();
+    let count = files.len();
+    for file in files {
+        let (name, file) = open_chosen(file)?;
+        state.core.shelve_file(&name, file).await.map_err(|e| format!("{name}: {}", explain(e)))?;
+    }
+    Ok(count)
+}
+
+#[tauri::command]
+pub async fn copy_from_shelf(app: AppHandle, state: State<'_, AppState>, id: Uuid) -> Result<(), String> {
+    let entry = state.core.shelf().await.into_iter().find(|e| e.item.id == id).ok_or("este item já saiu da prateleira")?;
+    tauri::async_runtime::spawn_blocking(move || match (entry.item.content, entry.path) {
+        (ShelfContent::Text { text }, _) => app.clipboard().write_text(text).map_err(|e| e.to_string()),
+        (ShelfContent::File { .. }, Some(path)) => {
+            let data = std::fs::read(path).map_err(|e| e.to_string())?;
+            let image = clipboard::decode(&data).map_err(|_| "não foi possível abrir a imagem".to_string())?;
+            app.clipboard().write_image(&image).map_err(|e| e.to_string())
+        }
+        (ShelfContent::File { .. }, None) => Err("o arquivo ainda não chegou neste dispositivo".into()),
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn save_from_shelf(state: State<'_, AppState>, id: Uuid) -> Result<(), String> {
+    state.core.save_from_shelf(id).await.map(|_| ()).map_err(explain)
+}
+
+#[tauri::command]
+pub async fn unshelve(state: State<'_, AppState>, id: Uuid) -> Result<(), String> {
+    state.core.unshelve(id).await.map_err(explain)
 }

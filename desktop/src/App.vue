@@ -9,7 +9,7 @@ import HomeView from './components/HomeView.vue';
 import PairingDrawer from './components/PairingDrawer.vue';
 import {
   ago, capabilityGroups, capabilityLabel, plain,
-  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer, type PhoneApp, type PhoneControls, type PhoneNotifications, type TimelineEntry, type Transfer,
+  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer, type PhoneApp, type ShelfItem, type PhoneControls, type PhoneNotifications, type TimelineEntry, type Transfer,
 } from './api';
 
 const tabs = ['início', 'mensagens', 'recursos', 'arquivos', 'apps', 'ajustes'] as const;
@@ -32,6 +32,7 @@ const timeline = ref<TimelineEntry[]>([]);
 const transfers = ref<Transfer[]>([]);
 /** Pasta aberta em cada telefone. */
 const folders = ref<Record<string, string>>({});
+const shelf = ref<ShelfItem[]>([]);
 const apps = ref<Record<string, PhoneApp[] | null>>({});
 const pairing = ref(false);
 /** `null`: não dá para ligar nesta versão. */
@@ -303,8 +304,9 @@ onMounted(async () => {
       } else if (payload.capability === 'PhoneControls') {
         refused.value.add(`${payload.deviceId}:PhoneControls`);
         delete controls.value[payload.deviceId];
-      } else if (!['FileManager', 'PhoneApps'].includes(payload.capability)) {
-        // As abas de arquivos e de apps mostram a recusa no lugar da lista.
+      } else if (!['FileManager', 'PhoneApps', 'Shelf'].includes(payload.capability)) {
+        // As abas de arquivos e de apps mostram a recusa no lugar da lista; a prateleira
+        // se oferece sozinha a cada conexão e se junta quando o telefone a ligar.
         notify(`${capabilityLabel(payload.capability)} está desligado no outro dispositivo`, true);
       }
     }),
@@ -324,12 +326,14 @@ onMounted(async () => {
       if (payload.ringing) ringing.value.add(payload.deviceId);
       else ringing.value.delete(payload.deviceId);
     }),
+    listen<ShelfItem[]>('shelf', (e) => { shelf.value = e.payload; }),
     listen<Transfer>('file-transfer', (e) => transferChanged(e.payload)),
     listen<'text' | 'image'>('clipboard-received', ({ payload }) => notify(payload === 'image' ? 'Imagem recebida, pronta para colar' : 'Texto recebido')),
     listen<TimelineEntry[]>('timeline', (e) => { timeline.value = e.payload; }),
   ]));
   connected.value = new Set(await invoke<string[]>('get_connected_devices'));
   await loadDevices();
+  shelf.value = await invoke<ShelfItem[]>('get_shelf').catch(() => []) ?? [];
   timeline.value = await invoke<TimelineEntry[]>('get_timeline').catch(() => []);
   autostart.value = await invoke<boolean | null>('get_autostart').catch(() => null);
 });
@@ -381,6 +385,7 @@ onUnmounted(() => {
         :refused="refusedHere"
         :capabilities="capabilities"
         :timeline="timeline"
+        :shelf="shelf"
         :name-of="nameOf"
         :notifications="notifications[selected!.id] ?? null"
         :now="now"
@@ -393,6 +398,7 @@ onUnmounted(() => {
         @send-copied="sendCopied"
         @send-files="sendFiles"
         @toggle="toggle"
+        @notify="notify"
         @error="notify($event, true)"
       />
 

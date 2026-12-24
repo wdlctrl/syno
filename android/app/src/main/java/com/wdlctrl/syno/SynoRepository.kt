@@ -14,6 +14,7 @@ import com.wdlctrl.syno.ffi.EventListener
 import com.wdlctrl.syno.ffi.Feature
 import com.wdlctrl.syno.ffi.Outcome
 import com.wdlctrl.syno.ffi.PhoneMedia
+import com.wdlctrl.syno.ffi.ShelfItem
 import com.wdlctrl.syno.ffi.SynoException
 import com.wdlctrl.syno.ffi.SynoNode
 import com.wdlctrl.syno.ffi.Transfer
@@ -50,6 +51,7 @@ data class SynoState(
     val canSilence: Boolean = false,
     /** Acesso a todos os arquivos, para o PC ver as pastas. */
     val canBrowse: Boolean = false,
+    val shelf: List<ShelfItem> = emptyList(),
 ) {
     val selected: Device? get() = devices.find { it.id == selectedId }
 }
@@ -145,7 +147,8 @@ class SynoRepository(private val app: Context) : EventListener {
         val devices = node().devices()
         val selectedId = _state.value.selectedId?.takeIf { id -> devices.any { it.id == id } } ?: devices.firstOrNull()?.id
         val features = selectedId?.let { node().features(it) }.orEmpty()
-        _state.update { it.copy(devices = devices, selectedId = selectedId, features = features) }
+        val shelf = node().shelf()
+        _state.update { it.copy(devices = devices, selectedId = selectedId, features = features, shelf = shelf) }
     }
 
     fun select(id: String) = launch {
@@ -343,6 +346,71 @@ class SynoRepository(private val app: Context) : EventListener {
         Notice(e.message.orEmpty(), isError = true)
     }
 
+    // ---- Prateleira ----
+
+    fun shelveText(text: String) = launch { _notices.emit(shelve(text)) }
+
+    fun shelveFiles(uris: List<Uri>) = launch { _notices.emit(shelve(open(uris), uris.size)) }
+
+    suspend fun shelve(text: String): Notice = shelving { node().shelveText(text) }
+
+    /** `chosen` é quantos o usuário escolheu, contando os que não abriram. */
+    suspend fun shelve(files: List<OutgoingFile>, chosen: Int): Notice {
+        val pending = ArrayDeque(files)
+        return try {
+            shelving {
+                while (pending.isNotEmpty()) {
+                    val file = pending.removeFirst()
+                    node().shelveFile(file.name, file.descriptor.detachFd())
+                }
+            }.takeIf { it.isError || files.size == chosen } ?: Notice("não foi possível ler ${chosen - files.size}", isError = true)
+        } finally {
+            pending.forEach { it.descriptor.close() }
+        }
+    }
+
+    private suspend fun shelving(put: suspend () -> Unit): Notice = try {
+        put()
+        val on = _state.value.features.any { it.key == "Shelf" && it.enabled }
+        Notice(if (on) "guardado na prateleira" else "guardado só aqui: ligue a prateleira em recursos")
+    } catch (e: SynoException) {
+        Notice(e.message.orEmpty(), isError = true)
+    }
+
+    fun copyFromShelf(item: ShelfItem) = launch {
+        val text = item.text
+        val path = item.path
+        if (text != null) {
+            withContext(Dispatchers.Main) {
+                app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("syno", text))
+            }
+        } else if (path != null) {
+            val image = openImage(Uri.fromFile(File(path)))
+                ?: return@launch _notices.emit(Notice("não foi possível ler a imagem", isError = true))
+            try {
+                withContext(Dispatchers.IO) { copyImage(app, image.data) }
+            } catch (e: IOException) {
+                Log.w("syno", "imagem não copiada", e)
+                return@launch _notices.emit(Notice("não foi possível copiar a imagem", isError = true))
+            }
+        }
+        _notices.emit(Notice("copiado, pronto para colar"))
+    }
+
+    fun saveFromShelf(item: ShelfItem) = launch {
+        val file = File(node().saveFromShelf(item.id))
+        try {
+            withContext(Dispatchers.IO) { moveToDownloads(app, file, item.name ?: file.name) }
+            _notices.emit(Notice("salvo em Downloads/syno"))
+        } catch (e: IOException) {
+            Log.w("syno", "arquivo da prateleira não foi para Downloads", e)
+            file.delete()
+            _notices.emit(Notice("sem espaço ou acesso para guardar em Downloads", isError = true))
+        }
+    }
+
+    fun unshelve(id: String) = launch { node().unshelve(id) }
+
     // ---- Arquivos ----
 
     /** Abre os arquivos escolhidos; os que não puderem ser lidos ficam de fora. */
@@ -466,6 +534,10 @@ class SynoRepository(private val app: Context) : EventListener {
                     if (!done) publishNotifications()
                 }
                 is Event.TransferChanged -> {}
+                Event.ShelfChanged -> {
+                    val shelf = node().shelf()
+                    _state.update { it.copy(shelf = shelf) }
+                }
                 is Event.ThumbnailRequested -> {
                     val data = withContext(thumbnails) { node().sharedFile(event.path)?.let { thumbnail(File(it)) } }
                     node().sendThumbnail(event.deviceId, event.id, data)

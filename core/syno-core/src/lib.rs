@@ -11,6 +11,7 @@ pub mod trust;
 pub mod session;
 pub mod capability;
 mod browse;
+mod shelf;
 pub mod storage;
 mod timeline;
 pub mod transport;
@@ -24,6 +25,7 @@ pub use trust::*;
 pub use session::*;
 pub use capability::*;
 pub use storage::*;
+pub use shelf::ShelfEntry;
 pub use timeline::{Activity, TimelineEntry};
 pub use transport::*;
 pub use features::*;
@@ -63,6 +65,8 @@ pub enum SynoError {
     File(FileError),
     #[error(transparent)]
     FileAccess(#[from] FileAccessError),
+    #[error("{0}")]
+    Shelf(String),
     #[error("Not paired")]
     NotPaired,
     #[error("Not connected")]
@@ -190,6 +194,8 @@ pub enum CoreEvent {
     Refused { device_id: Uuid, capability: Capability },
     /// Um arquivo começou, avançou ou terminou.
     Transfer(Transfer),
+    /// Um item entrou, saiu ou terminou de chegar.
+    ShelfChanged,
 }
 
 pub struct SynoCore {
@@ -202,6 +208,7 @@ pub struct SynoCore {
     feature_manager: Arc<FeatureManager>,
     transport: Arc<TransportManager>,
     files: Arc<files::FileTransfers>,
+    shelf: Arc<shelf::Shelf>,
     events: broadcast::Sender<CoreEvent>,
 }
 
@@ -212,7 +219,8 @@ impl SynoCore {
         let trust_store = Arc::new(TrustStore::new(storage.clone()).await?);
         let capability_matrix = Arc::new(CapabilityMatrix::new());
         let feature_manager = Arc::new(FeatureManager::new(storage.clone(), capability_matrix.clone(), trust_store.clone()).await?);
-        let timeline = timeline::Timeline::new(storage).await?;
+        let timeline = timeline::Timeline::new(storage.clone()).await?;
+        let shelf = Arc::new(shelf::Shelf::new(storage, std::path::Path::new(&config.data_dir).join("prateleira")).await?);
         let (events, _) = broadcast::channel(256);
         let session_manager = Arc::new(SessionManager::new(events.clone()));
 
@@ -231,6 +239,7 @@ impl SynoCore {
             capability_matrix.clone(),
             feature_manager.clone(),
             files.clone(),
+            shelf.clone(),
             events.clone(),
         ));
 
@@ -244,6 +253,7 @@ impl SynoCore {
             feature_manager,
             transport,
             files,
+            shelf,
             events,
         });
 
@@ -341,6 +351,9 @@ impl SynoCore {
                 }
             }
         }
+        if capability == Capability::Shelf && enabled {
+            self.transport.share_shelf(device_id).await;
+        }
         Ok(())
     }
 
@@ -382,13 +395,13 @@ impl SynoCore {
     /// retomando de onde parou se a conexão cair no meio.
     /// O andamento sai em `CoreEvent::Transfer`.
     pub async fn send_file(&self, device_id: Uuid, name: &str, file: std::fs::File) -> Result<()> {
-        let outgoing = files::Outgoing { id: Uuid::new_v4(), name: name.into(), requested: false, folder: None };
+        let outgoing = files::Outgoing { id: Uuid::new_v4(), name: name.into(), requested: false, folder: None, quiet: false };
         self.transport.send_file(device_id, Capability::FileTransfer, outgoing, file).await
     }
 
     /// Como `send_file`, mas grava em uma pasta que o outro lado mostra.
     pub async fn send_file_to(&self, device_id: Uuid, folder: &str, name: &str, file: std::fs::File) -> Result<()> {
-        let outgoing = files::Outgoing { id: Uuid::new_v4(), name: name.into(), requested: false, folder: Some(folder.into()) };
+        let outgoing = files::Outgoing { id: Uuid::new_v4(), name: name.into(), requested: false, folder: Some(folder.into()), quiet: false };
         self.transport.send_file(device_id, Capability::FileManager, outgoing, file).await
     }
 
@@ -433,6 +446,49 @@ impl SynoCore {
     /// Caminho real de um arquivo que o outro lado pediu; nulo se ele não puder ver.
     pub fn shared_file(&self, path: &str) -> Option<std::path::PathBuf> {
         browse::file(self.files.shared_root().as_deref(), path).ok()
+    }
+
+    pub async fn shelf(&self) -> Vec<ShelfEntry> {
+        self.shelf.entries().await
+    }
+
+    /// Deixa um texto na prateleira de todos os dispositivos com ela ligada.
+    pub async fn shelve_text(&self, text: String) -> Result<()> {
+        self.shelf.add_text(self.config.device_name.clone(), text).await?;
+        self.shelf_edited().await;
+        Ok(())
+    }
+
+    pub async fn shelve_file(&self, name: &str, file: std::fs::File) -> Result<()> {
+        self.shelf.add_file(self.config.device_name.clone(), name, file).await?;
+        self.shelf_edited().await;
+        Ok(())
+    }
+
+    /// Copia um arquivo da prateleira para a pasta dos recebidos.
+    pub async fn save_from_shelf(&self, id: Uuid) -> Result<std::path::PathBuf> {
+        let missing = || SynoError::Shelf("o arquivo ainda não chegou neste dispositivo".into());
+        let entry = self.shelf().await.into_iter().find(|e| e.item.id == id).ok_or_else(missing)?;
+        let (Some(source), ShelfContent::File { name, .. }) = (entry.path, entry.item.content) else { return Err(missing()) };
+        let dir = std::path::PathBuf::from(&self.config.downloads_dir);
+        let saved = tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&dir)?;
+            let target = files::reserve(&dir, &name)?;
+            std::fs::copy(source, &target).inspect_err(|_| { let _ = std::fs::remove_file(&target); })?;
+            Ok::<_, std::io::Error>(target)
+        });
+        Ok(saved.await.map_err(|e| SynoError::Io(std::io::Error::other(e)))??)
+    }
+
+    pub async fn unshelve(&self, id: Uuid) -> Result<()> {
+        self.shelf.remove(id).await?;
+        self.shelf_edited().await;
+        Ok(())
+    }
+
+    async fn shelf_edited(&self) {
+        self.transport.shelf_changed();
+        self.transport.share_shelf_except(None).await;
     }
 
     /// Apps instalados no outro dispositivo.

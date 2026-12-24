@@ -19,6 +19,7 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.wdlctrl.syno.ui.MainScreen
 import com.wdlctrl.syno.ui.NEEDS_NOTIFICATION_ACCESS
+import com.wdlctrl.syno.ui.ShelfActions
 import com.wdlctrl.syno.ui.SynoTheme
 
 class MainActivity : ComponentActivity() {
@@ -32,6 +33,10 @@ class MainActivity : ComponentActivity() {
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isNotEmpty()) syno.sendFiles(uris)
+    }
+
+    private val pickForShelf = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isNotEmpty()) syno.shelveFiles(uris)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,6 +67,13 @@ class MainActivity : ComponentActivity() {
                     },
                     onMuteApp = { id, muted -> syno.muteApp(id, muted) },
                     onSendClipboard = ::sendClipboard,
+                    shelf = ShelfActions(
+                        putClipboard = ::shelveClipboard,
+                        putFiles = { pickForShelf.launch("*/*") },
+                        copy = { syno.copyFromShelf(it) },
+                        save = { syno.saveFromShelf(it) },
+                        remove = { syno.unshelve(it.id) },
+                    ),
                     onSendFiles = { pickFiles.launch("*/*") },
                     onCancelTransfer = { syno.cancelTransfer(it) },
                     onOpenPairing = { syno.openPairing() },
@@ -93,12 +105,16 @@ class MainActivity : ComponentActivity() {
     private fun openNotificationAccess() = startActivity(NotificationListener.settings(this))
 
     /** O Android só deixa ler o clipboard com o app em primeiro plano. */
-    private fun sendClipboard() {
+    private fun sendClipboard() = withClipboard(syno::sendImage, syno::sendText)
+
+    private fun shelveClipboard() = withClipboard({ syno.shelveFiles(listOf(it)) }, syno::shelveText)
+
+    private fun withClipboard(onImage: (Uri) -> Unit, onText: (String) -> Unit) {
         val clip = getSystemService(ClipboardManager::class.java).primaryClip
         val uri = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-        if (uri != null && clip.description.hasMimeType("image/*")) return syno.sendImage(uri)
+        if (uri != null && clip.description.hasMimeType("image/*")) return onImage(uri)
         val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
-        if (text.isNullOrEmpty()) syno.notify("clipboard vazio") else syno.sendText(text)
+        if (text.isNullOrEmpty()) syno.notify("clipboard vazio") else onText(text)
     }
 
     private fun openScanner() {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
-import ChoiceBar from './ChoiceBar.vue';
+import CycleButton from './CycleButton.vue';
 import FileThumb from './FileThumb.vue';
 import { hasThumbnail } from '../thumbnails';
 import { storedChoice } from '../stored';
@@ -149,8 +149,8 @@ onUnmounted(() => { request++; });
         </nav>
         <div class="tools">
           <button v-if="hiddenCount" class="link" :aria-pressed="hidden" @click="hidden = !hidden">{{ hidden ? 'esconder ocultos' : `mostrar ocultos, ${hiddenCount}` }}</button>
-          <ChoiceBar v-model="view" label="Ver como" :options="views" />
-          <ChoiceBar v-model="order" label="Ordem" :options="orders" />
+          <CycleButton v-model="view" label="ver" :options="views" />
+          <CycleButton v-model="order" label="ordem" :options="orders" />
           <button class="link" :disabled="loading" @click="load">atualizar</button>
         </div>
       </div>

@@ -2,10 +2,11 @@
 import { computed } from 'vue';
 import MediaPlayer from './MediaPlayer.vue';
 import NotificationsCard from './NotificationsCard.vue';
+import ShelfCard from './ShelfCard.vue';
 import TimelineCard from './TimelineCard.vue';
 import {
   celsius, memoryGb, storageGb, wifiLabel,
-  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer as Player, type PhoneControls, type PhoneNotifications, type TimelineEntry,
+  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer as Player, type PhoneControls, type PhoneNotifications, type ShelfItem, type TimelineEntry,
 } from '../api';
 
 const props = defineProps<{
@@ -17,6 +18,7 @@ const props = defineProps<{
   refused: string[];
   capabilities: Record<string, CapabilityStatus>;
   timeline: TimelineEntry[];
+  shelf: ShelfItem[];
   nameOf: (id: string) => string;
   notifications: PhoneNotifications | null;
   player: Player | null;
@@ -25,7 +27,7 @@ const props = defineProps<{
   now: number;
 }>();
 
-const emit = defineEmits<{ clearTimeline: []; sendCopied: []; sendFiles: []; toggle: [key: string, enabled: boolean]; error: [message: string]; ring: [on: boolean]; control: [change: { Silent: boolean } | { Torch: boolean }] }>();
+const emit = defineEmits<{ clearTimeline: []; sendCopied: []; sendFiles: []; toggle: [key: string, enabled: boolean]; error: [message: string]; notify: [message: string, error?: boolean]; ring: [on: boolean]; control: [change: { Silent: boolean } | { Torch: boolean }] }>();
 
 const usedPercent = computed(() => {
   const s = props.status;
@@ -185,6 +187,7 @@ const controlsMessage = computed(() => {
         <p v-if="controlsMessage" class="soft controls-message">{{ controlsMessage }}</p>
         <button v-if="controlling?.available && !controlling.enabled" class="link" @click="emit('toggle', 'PhoneControls', true)">ligar</button>
       </section>
+      <ShelfCard :items="shelf" :capability="capabilities.Shelf" :now="now" @toggle="(key, enabled) => emit('toggle', key, enabled)" @notify="(message, error) => emit('notify', message, error)" />
       <TimelineCard class="grow" :entries="timeline" :name-of="nameOf" :now="now" @clear="emit('clearTimeline')" />
     </div>
   </main>

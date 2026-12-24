@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use syno_core::{CoreEvent, FileError, SynoConfig, SynoCore, SynoError, TransferState};
-use syno_protocol::{Capability, DeviceInfo, DeviceStatus, Media, MediaCommand, Message, Notification, NotificationAction, PhoneControl, Platform};
+use syno_protocol::{AppInfo, Capability, DeviceInfo, DeviceStatus, Media, MediaCommand, Message, Notification, NotificationAction, PhoneControl, Platform};
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -15,6 +15,8 @@ uniffi::setup_scaffolding!();
 mod android;
 
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
+/// Metade do limite: em CBOR, cada byte de um ícone pode ocupar dois.
+const MAX_ICON_BYTES: usize = syno_protocol::MAX_MESSAGE_SIZE / 2 - 1024 * 1024;
 
 fn runtime() -> &'static Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
@@ -154,6 +156,16 @@ pub struct PhoneMedia {
     pub can_seek: bool,
 }
 
+#[derive(uniffi::Record)]
+pub struct PhoneApp {
+    pub package_name: String,
+    pub name: String,
+    pub version: String,
+    /// PNG pequeno.
+    pub icon: Vec<u8>,
+    pub updated_ms: i64,
+}
+
 #[derive(uniffi::Enum)]
 pub enum PlayerCommand {
     Play,
@@ -184,6 +196,8 @@ pub enum Event {
     RingStopped,
     /// Um PC quer saber como estão; responda com `publish_controls`.
     ControlsRequested,
+    /// Um PC quer a lista de apps; responda com `publish_apps`.
+    AppsRequested,
     SilentChanged { on: bool },
     TorchChanged { on: bool },
 }
@@ -337,6 +351,23 @@ impl SynoNode {
         self.broadcast(Message::PhoneControlsState { silent, torch }).await
     }
 
+    pub async fn publish_apps(&self, apps: Vec<PhoneApp>) -> Result<()> {
+        // Uma mensagem grande demais derrubaria a sessão: passou da conta, vai sem ícone.
+        let mut room = MAX_ICON_BYTES;
+        let apps = apps.into_iter().map(|a| {
+            let fits = a.icon.len() <= room;
+            room -= if fits { a.icon.len() } else { 0 };
+            AppInfo {
+                package_name: a.package_name,
+                name: a.name,
+                icon: fits.then_some(a.icon),
+                version: a.version,
+                updated: timestamp(a.updated_ms),
+            }
+        }).collect();
+        self.broadcast(Message::AppListResponse { apps }).await
+    }
+
     pub async fn publish_media(&self, granted: bool, media: Option<PhoneMedia>) -> Result<()> {
         self.broadcast(Message::MediaState { granted, media: media.map(Into::into) }).await
     }
@@ -450,7 +481,7 @@ impl From<PhoneNotification> for Notification {
             actions: n.actions.into_iter()
                 .map(|a| NotificationAction { id: a.id, title: a.title, reply: a.reply })
                 .collect(),
-            timestamp: chrono::DateTime::from_timestamp_millis(n.timestamp_ms).unwrap_or_else(chrono::Utc::now),
+            timestamp: timestamp(n.timestamp_ms),
             dismissible: n.dismissible,
             alert: n.alert,
         }
@@ -470,6 +501,10 @@ impl Device {
     }
 }
 
+fn timestamp(ms: i64) -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::from_timestamp_millis(ms).unwrap_or_else(chrono::Utc::now)
+}
+
 fn parse_id(id: &str) -> Result<Uuid> {
     id.parse().map_err(|_| SynoException::Failed("dispositivo inválido".into()))
 }
@@ -484,6 +519,7 @@ fn translate(event: CoreEvent) -> Option<Event> {
             Message::DeviceStatusRequest => Some(Event::StatusRequested),
             Message::FindDeviceRing => Some(Event::RingRequested),
             Message::FindDeviceStop => Some(Event::RingStopped),
+            Message::AppListRequest => Some(Event::AppsRequested),
             Message::PhoneControlsRequest => Some(Event::ControlsRequested),
             Message::PhoneControlSet(PhoneControl::Silent(on)) => Some(Event::SilentChanged { on }),
             Message::PhoneControlSet(PhoneControl::Torch(on)) => Some(Event::TorchChanged { on }),

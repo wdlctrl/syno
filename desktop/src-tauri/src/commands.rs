@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
 use tauri::{State, AppHandle, Manager};
 use syno_core::{Activity, SynoCore, SynoError, TimelineEntry};
 use syno_protocol::{DeviceInfo, Capability, MediaCommand, PhoneControl, Message, ClipboardItem, FileListing, Conversation, MessageAttachment};
@@ -114,6 +115,28 @@ pub async fn get_clipboard_history(state: State<'_, AppState>, device_id: Uuid, 
 #[tauri::command]
 pub async fn list_files(state: State<'_, AppState>, device_id: Uuid, path: String) -> Result<FileListing, String> {
     state.core.list_files(device_id, &path).await.map_err(explain)
+}
+
+#[derive(serde::Serialize)]
+pub struct PhoneApp {
+    package: String,
+    name: String,
+    version: String,
+    /// `data:` pronto para a interface.
+    icon: Option<String>,
+    updated: chrono::DateTime<chrono::Utc>,
+}
+
+#[tauri::command]
+pub async fn list_apps(state: State<'_, AppState>, device_id: Uuid) -> Result<Vec<PhoneApp>, String> {
+    let apps = state.core.list_apps(device_id).await.map_err(explain)?;
+    Ok(apps.into_iter().map(|a| PhoneApp {
+        package: a.package_name,
+        name: a.name,
+        version: a.version,
+        icon: a.icon.map(|png| format!("data:image/png;base64,{}", STANDARD.encode(png))),
+        updated: a.updated,
+    }).collect())
 }
 
 fn explain(e: SynoError) -> String {

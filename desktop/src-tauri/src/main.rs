@@ -128,6 +128,7 @@ async fn main() {
             send_clipboard_image,
             get_clipboard_history,
             list_files,
+            list_apps,
             download_files,
             send_files,
             cancel_transfer,

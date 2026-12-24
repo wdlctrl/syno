@@ -61,6 +61,7 @@ impl Capability {
             Self::Pairing, Self::ClipboardText, Self::Battery, Self::FileTransfer,
             Self::Notifications, Self::NotificationReply, Self::NotificationActions, Self::MediaControls,
             Self::FindDevice, Self::PhoneControls, Self::FileManager,
+            Self::PhoneApps,
         ]
     }
 
@@ -559,9 +560,10 @@ pub enum KeyAction {
 pub struct AppInfo {
     pub package_name: String,
     pub name: String,
+    /// PNG pequeno.
     pub icon: Option<Vec<u8>>,
-    pub supports_windowing: bool,
     pub version: String,
+    pub updated: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

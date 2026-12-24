@@ -423,6 +423,7 @@ class SynoRepository(private val app: Context) : EventListener {
                 Event.RingRequested -> ringer.start()
                 Event.RingStopped -> ringer.stop()
                 Event.ControlsRequested -> publishControls()
+                Event.AppsRequested -> node().publishApps(withContext(Dispatchers.IO) { installedApps(app) })
                 is Event.SilentChanged -> {
                     controls.setSilent(event.on)
                     publishControls()

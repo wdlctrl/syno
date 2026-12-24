@@ -634,6 +634,7 @@ pub(crate) fn required_capability(message: &Message) -> Option<Capability> {
         | Message::FileListResponse { .. }
         | Message::FileDownloadRequest { .. }
         | Message::FileDownloadFailed { .. } => Some(Capability::FileManager),
+        Message::AppListRequest | Message::AppListResponse { .. } => Some(Capability::PhoneApps),
         Message::FindDeviceRing | Message::FindDeviceStop | Message::FindDeviceState { .. } => Some(Capability::FindDevice),
         Message::PhoneControlsRequest | Message::PhoneControlsState { .. } | Message::PhoneControlSet(_) => Some(Capability::PhoneControls),
         Message::MediaRequest | Message::MediaState { .. } | Message::MediaCommand(_) => Some(Capability::MediaControls),

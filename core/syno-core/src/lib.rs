@@ -73,8 +73,8 @@ pub enum SynoError {
     PermissionDenied(String),
 }
 
-/// Quanto o outro lado tem para ler uma pasta ou começar a mandar um arquivo.
-const FILES_TIMEOUT: Duration = Duration::from_secs(20);
+/// Quanto o outro lado tem para listar pastas e apps ou começar a mandar um arquivo.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub const DEFAULT_RESUME_WINDOW: Duration = Duration::from_secs(5 * 60);
 
@@ -405,13 +405,28 @@ impl SynoCore {
         self.send_message(device_id, Message::FileListRequest { id, path: path.into() }).await?;
         let answer = async {
             loop {
-                match next_answer(&mut events, device_id).await? {
+                match next_answer(&mut events, device_id, Capability::FileManager).await? {
                     Message::FileListResponse { id: answered, result } if answered == id => return Ok(result?),
                     _ => {}
                 }
             }
         };
-        tokio::time::timeout(FILES_TIMEOUT, answer).await.unwrap_or(Err(SynoError::NotConnected))
+        tokio::time::timeout(ANSWER_TIMEOUT, answer).await.unwrap_or(Err(SynoError::NotConnected))
+    }
+
+    /// Apps instalados no outro dispositivo.
+    pub async fn list_apps(&self, device_id: Uuid) -> Result<Vec<AppInfo>> {
+        self.connect_device(device_id).await?;
+        let mut events = self.subscribe();
+        self.send_message(device_id, Message::AppListRequest).await?;
+        let answer = async {
+            loop {
+                if let Message::AppListResponse { apps } = next_answer(&mut events, device_id, Capability::PhoneApps).await? {
+                    return Ok(apps);
+                }
+            }
+        };
+        tokio::time::timeout(ANSWER_TIMEOUT, answer).await.unwrap_or(Err(SynoError::NotConnected))
     }
 
     /// Pede um arquivo e só retorna quando ele estiver na pasta dos recebidos.
@@ -425,14 +440,14 @@ impl SynoCore {
             loop {
                 tokio::select! {
                     fetch = expected.progress.recv() => return Ok(fetch),
-                    answer = next_answer(&mut events, device_id) => match answer? {
+                    answer = next_answer(&mut events, device_id, Capability::FileManager) => match answer? {
                         Message::FileDownloadFailed { id: failed, error } if failed == id => return Err(error.into()),
                         _ => {}
                     },
                 }
             }
         };
-        let mut fetch = tokio::time::timeout(FILES_TIMEOUT, start).await.unwrap_or(Err(SynoError::NotConnected))?;
+        let mut fetch = tokio::time::timeout(ANSWER_TIMEOUT, start).await.unwrap_or(Err(SynoError::NotConnected))?;
         loop {
             match fetch {
                 Some(files::Fetch::Started) => fetch = expected.progress.recv().await,
@@ -477,13 +492,13 @@ impl SynoCore {
     }
 }
 
-/// Próxima mensagem do dispositivo; falha se ele recusar um pedido de arquivos.
-async fn next_answer(events: &mut broadcast::Receiver<CoreEvent>, device_id: Uuid) -> Result<Message> {
+/// Próxima mensagem do dispositivo; falha se ele recusar este recurso.
+async fn next_answer(events: &mut broadcast::Receiver<CoreEvent>, device_id: Uuid, wanted: Capability) -> Result<Message> {
     loop {
         match events.recv().await {
             Ok(CoreEvent::Message { device_id: from, message }) if from == device_id => return Ok(*message),
-            Ok(CoreEvent::Refused { device_id: from, capability: Capability::FileManager }) if from == device_id => {
-                return Err(SynoError::PermissionDenied("os arquivos estão desligados no outro dispositivo; ligue em recursos, no app dele".into()));
+            Ok(CoreEvent::Refused { device_id: from, capability }) if from == device_id && capability == wanted => {
+                return Err(SynoError::PermissionDenied("isso está desligado no outro dispositivo; ligue em recursos, no app dele".into()));
             }
             Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
             Err(broadcast::error::RecvError::Closed) => return Err(SynoError::NotConnected),

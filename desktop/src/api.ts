@@ -110,6 +110,15 @@ export interface FileEntry {
   modified: string | null;
 }
 
+/** Espelha `PhoneApp` do backend. */
+export interface PhoneApp {
+  package: string;
+  name: string;
+  version: string;
+  icon: string | null;
+  updated: string;
+}
+
 /** Espelha `TimelineEntry` do núcleo. */
 export type TimelineEntry = { device_id: string; time: string } & (
   | { kind: 'connected' | 'disconnected' | 'text_sent' | 'text_received' }

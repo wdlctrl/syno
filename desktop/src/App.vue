@@ -4,12 +4,13 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
+import AppsView from './components/AppsView.vue';
 import FilesView from './components/FilesView.vue';
 import HomeView from './components/HomeView.vue';
 import PairingDrawer from './components/PairingDrawer.vue';
 import {
   ago, capabilityGroups, capabilityLabel, plain,
-  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer, type PhoneControls, type PhoneNotifications, type TimelineEntry, type Transfer,
+  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer, type PhoneApp, type PhoneControls, type PhoneNotifications, type TimelineEntry, type Transfer,
 } from './api';
 
 const tabs = ['início', 'mensagens', 'recursos', 'arquivos', 'apps', 'ajustes'] as const;
@@ -32,6 +33,7 @@ const timeline = ref<TimelineEntry[]>([]);
 const transfers = ref<Transfer[]>([]);
 /** Pasta aberta em cada telefone. */
 const folders = ref<Record<string, string>>({});
+const apps = ref<Record<string, PhoneApp[] | null>>({});
 const pairing = ref(false);
 /** `null`: não dá para ligar nesta versão. */
 const autostart = ref<boolean | null>(null);
@@ -47,7 +49,7 @@ const nameOf = (id: string) => devices.value.find((d) => d.id === id)?.name ?? '
 const refusedHere = computed(() =>
   Object.keys(capabilities.value).filter((key) => refused.value.has(`${selectedId.value}:${key}`)));
 
-const filterLabel = computed(() => (tab.value === 'arquivos' ? 'filtrar esta pasta' : 'filtrar recursos'));
+const filterLabel = computed(() => ({ arquivos: 'filtrar esta pasta', apps: 'filtrar apps' } as Partial<Record<Tab, string>>)[tab.value] ?? 'filtrar recursos');
 const showList = computed(() => tab.value === 'recursos' || (tab.value === 'início' && !!plain(query.value)));
 
 /** Os que já funcionam vêm juntos, como no telefone; o resto fica por categoria. */
@@ -218,6 +220,7 @@ async function remove(id: string) {
     delete statuses.value[id];
     delete notifications.value[id];
     delete players.value[id];
+    delete apps.value[id];
     await loadDevices();
     notify('Dispositivo removido');
   } catch (e) {
@@ -303,8 +306,8 @@ onMounted(async () => {
       } else if (payload.capability === 'PhoneControls') {
         refused.value.add(`${payload.deviceId}:PhoneControls`);
         delete controls.value[payload.deviceId];
-      } else if (payload.capability !== 'FileManager') {
-        // A aba de arquivos mostra a recusa no lugar da lista.
+      } else if (!['FileManager', 'PhoneApps'].includes(payload.capability)) {
+        // As abas de arquivos e de apps mostram a recusa no lugar da lista.
         notify(`${capabilityLabel(payload.capability)} está desligado no outro dispositivo`, true);
       }
     }),
@@ -409,6 +412,18 @@ onUnmounted(() => {
         @notify="notify"
       />
 
+      <AppsView
+        v-else-if="tab === 'apps'"
+        :key="selected!.id"
+        :device="selected!"
+        :online="online"
+        :capability="capabilities.PhoneApps"
+        :query="query"
+        :apps="apps[selected!.id] ?? null"
+        @update:apps="apps[selected!.id] = $event"
+        @toggle="toggle"
+      />
+
       <main v-else-if="tab === 'ajustes'" class="list">
         <div class="columns">
           <section>
@@ -453,7 +468,7 @@ onUnmounted(() => {
     </ul>
 
     <footer>
-      <label v-if="selected && (tab === 'início' || tab === 'recursos' || tab === 'arquivos')">
+      <label v-if="selected && (tab === 'início' || tab === 'recursos' || tab === 'arquivos' || tab === 'apps')">
         <span aria-hidden="true">&gt;</span>
         <input v-model="query" type="text" :aria-label="filterLabel" :placeholder="filterLabel" autocomplete="off" spellcheck="false" @keydown.esc="query = ''">
         <button v-if="query" class="link" @click="query = ''">[esc]</button>

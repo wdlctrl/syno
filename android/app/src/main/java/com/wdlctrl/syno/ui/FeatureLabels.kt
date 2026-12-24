@@ -17,7 +17,7 @@ fun featureLabel(key: String): String = when (key) {
     "MessagesMms" -> "MMS"
     "ScreenMirroring" -> "Espelhamento de tela"
     "ScreenRecording" -> "Gravação de tela"
-    "PhoneApps" -> "Apps do telefone no PC"
+    "PhoneApps" -> "Ver os apps pelo PC"
     "KeyboardInput" -> "Teclado do PC no telefone"
     "TouchInput" -> "Toque real no telefone"
     "PhoneControls" -> "Controles do telefone"

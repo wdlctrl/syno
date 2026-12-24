@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use syno_core::*;
-use syno_protocol::{Capability, DeviceInfo, DeviceStatus, FileAccessError, Media, MediaCommand, Message, Notification, NotificationAction, PhoneControl, Platform};
+use syno_protocol::{AppInfo, Capability, DeviceInfo, DeviceStatus, FileAccessError, Media, MediaCommand, Message, Notification, NotificationAction, PhoneControl, Platform};
 use tempfile::TempDir;
 use tokio::sync::broadcast::Receiver;
 use tokio::time::timeout;
@@ -705,4 +705,33 @@ async fn interrupted_download_continues() {
     next_transfer(&mut events, |t| t.state == TransferState::Waiting).await;
     let path = timeout(WAIT * 3, downloading).await.unwrap().unwrap().unwrap();
     assert!(std::fs::read(path).unwrap() == video);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apps_are_listed_only_while_enabled() {
+    let (dphone, dpc) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (phone, pc) = (device("phone", &dphone).await, device("pc", &dpc).await);
+    let phone_id = pair(&phone, &pc).await.id;
+    let pc_id = phone.get_paired_devices().await.unwrap()[0].id;
+    pc.toggle_feature(phone_id, Capability::PhoneApps, true).await.unwrap();
+    assert!(matches!(pc.list_apps(phone_id).await, Err(SynoError::PermissionDenied(_))));
+
+    phone.toggle_feature(pc_id, Capability::PhoneApps, true).await.unwrap();
+    let mut at_phone = phone.subscribe();
+    // Bem mais ícones do que um telefone cheio de apps.
+    let icon = vec![200u8; 30_000];
+    let answer = async {
+        while !matches!(next_message(&mut at_phone).await, Message::AppListRequest) {}
+        let apps = (0..230).map(|i| AppInfo {
+            package_name: format!("app.{i}"),
+            name: "App".into(),
+            icon: Some(icon.clone()),
+            version: "1".into(),
+            updated: chrono::Utc::now(),
+        }).collect();
+        phone.broadcast(Message::AppListResponse { apps }).await;
+    };
+    let (apps, ()) = tokio::join!(pc.list_apps(phone_id), answer);
+    let apps = apps.unwrap();
+    assert_eq!((apps.len(), apps[229].icon.as_ref()), (230, Some(&icon)));
 }

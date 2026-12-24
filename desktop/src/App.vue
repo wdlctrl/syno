@@ -50,16 +50,19 @@ const refusedHere = computed(() =>
 const filterLabel = computed(() => (tab.value === 'arquivos' ? 'filtrar esta pasta' : 'filtrar recursos'));
 const showList = computed(() => tab.value === 'recursos' || (tab.value === 'início' && !!plain(query.value)));
 
+/** Os que já funcionam vêm juntos, como no telefone; o resto fica por categoria. */
 const groups = computed(() => {
   const q = plain(query.value);
-  return capabilityGroups
-    .map((g) => ({
-      name: g.name,
-      rows: Object.entries(g.items)
-        .filter(([, label]) => plain(label).includes(q))
-        .map(([key, label]) => ({ key, label, ...describe(capabilities.value[key]) })),
-    }))
-    .filter((g) => g.rows.length);
+  const all = capabilityGroups.map((g) => ({
+    name: g.name,
+    rows: Object.entries(g.items)
+      .filter(([, label]) => plain(label).includes(q))
+      .map(([key, label]) => ({ key, label, ...describe(capabilities.value[key]) })),
+  }));
+  return [
+    { name: 'disponíveis', wide: true, rows: all.flatMap((g) => g.rows.filter((r) => r.ready)) },
+    ...all.map((g) => ({ name: g.name, wide: false, rows: g.rows.filter((r) => !r.ready) })),
+  ].filter((g) => g.rows.length);
 });
 
 const enabledCount = computed(() => Object.values(capabilities.value).filter((c) => c.enabled).length);
@@ -360,7 +363,7 @@ onUnmounted(() => {
       <main v-else-if="showList" class="list">
         <p class="context mono">{{ groups.length ? `${enabledCount} ligados em ${selected!.name}` : 'nada encontrado' }}</p>
         <div class="columns">
-          <section v-for="g in groups" :key="g.name">
+          <section v-for="g in groups" :key="g.name" :class="{ wide: g.wide }">
             <h2 class="mono soft">{{ g.name }}</h2>
             <button v-for="r in g.rows" :key="r.key" class="row" :class="{ on: r.on }" :disabled="!r.ready" :aria-pressed="r.ready ? r.on : undefined" @click="toggle(r.key, !r.on)">
               <span>{{ r.label }}</span><span class="mono">{{ r.state }}</span>
@@ -479,6 +482,8 @@ nav button.active { color: var(--fg); }
 .context { padding: 10px 0 8px; border-top: 1px solid var(--fill); color: var(--secondary); }
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px 32px; margin: 0 -12px; }
 .columns h2 { padding: 6px 12px; }
+.wide { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 32px; margin-bottom: 10px; }
+.wide h2 { grid-column: 1 / -1; }
 .device { display: flex; align-items: center; }
 .device .link { flex: none; padding: 0 12px; }
 dl div { min-height: 44px; padding: 4px 12px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }

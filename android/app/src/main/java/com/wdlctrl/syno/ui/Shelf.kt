@@ -2,12 +2,12 @@ package com.wdlctrl.syno.ui
 
 import android.text.format.DateUtils
 import android.text.format.Formatter
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -56,7 +56,7 @@ fun Shelf(state: SynoState, query: String, actions: ShelfActions, onEnable: () -
         item {
             Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SynoButton("deixar clipboard", actions.putClipboard)
-                SynoButton("deixar arquivos", actions.putFiles)
+                Command("deixar arquivos", actions.putFiles, Modifier.align(Alignment.CenterVertically))
             }
         }
         if (items.isEmpty()) item {
@@ -64,7 +64,7 @@ fun Shelf(state: SynoState, query: String, actions: ShelfActions, onEnable: () -
         }
         items(items, key = { it.id }) {
             ShelfRow(it, actions)
-            HorizontalDivider(color = SynoColors.fill)
+            HorizontalDivider(color = SynoColors.raised)
         }
     }
 }
@@ -83,21 +83,12 @@ private fun ShelfRow(item: ShelfItem, actions: ShelfActions) {
         Column(Modifier.weight(1f)) {
             Text(name ?: item.text.orEmpty(), style = sans(15), maxLines = 3, overflow = TextOverflow.Ellipsis)
             Text(info, style = mono(), modifier = Modifier.padding(top = 4.dp))
-            Row {
+            Row(Modifier.offset(x = (-4).dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 val image = name?.substringAfterLast('.', "")?.lowercase() in IMAGES
-                if (name == null || image) TextAction("copiar", ready) { actions.copy(item) }
-                if (name != null) TextAction("salvar", ready) { actions.save(item) }
+                if (name == null || image) Command("copiar", { actions.copy(item) }, enabled = ready)
+                if (name != null) Command("salvar", { actions.save(item) }, enabled = ready)
             }
         }
         SynoIconButton(R.drawable.ic_trash, "Tirar da prateleira", { actions.remove(item) })
     }
-}
-
-@Composable
-private fun TextAction(text: String, enabled: Boolean, onClick: () -> Unit) {
-    Text(
-        text,
-        style = mono(13, if (enabled) SynoColors.accent else SynoColors.faint),
-        modifier = Modifier.clickable(enabled = enabled, onClick = onClick).padding(end = 20.dp, top = 14.dp, bottom = 14.dp),
-    )
 }

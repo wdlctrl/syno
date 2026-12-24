@@ -94,7 +94,7 @@ class SynoService : Service() {
         val notification = NotificationCompat.Builder(this, FILES_CHANNEL)
             .setSmallIcon(R.drawable.ic_syno)
             .setContentTitle(file.name)
-            .setContentText(if (open == null) "recebido, na pasta do syno" else "recebido, em Downloads/syno")
+            .setContentText(if (open == null) "recebido, na pasta do syno; dê o acesso para ir a Downloads" else "recebido, em Downloads/syno")
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

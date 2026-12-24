@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -11,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
 
@@ -60,18 +62,52 @@ fun leftoverFiles(context: Context): List<File> {
     return complete
 }
 
-/** Leva o arquivo recebido para Downloads/syno, à vista dos outros apps. */
+/** Antes do Android 10, gravar em Downloads exige o mesmo acesso de ver os arquivos. */
+fun needsAccessToSave(context: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !canBrowseFiles(context)
+
+@Suppress("DEPRECATION")
+private fun publicDownloads(): File = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).resolve("syno")
+
+/** Onde ficam os recebidos enquanto falta o acesso; os gerenciadores de arquivos quase não a mostram. */
+private fun ownDownloads(context: Context): File? = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+
+/** Um por vez, para dois arquivos de mesmo nome não disputarem o mesmo lugar. */
+@Synchronized
+private fun moveInto(dir: File, file: File, name: String): File {
+    if (!dir.isDirectory && !dir.mkdirs()) throw IOException("não foi possível criar $dir")
+    val base = File(File(name).name)
+    val target = generateSequence(1) { it + 1 }
+        .map { n -> dir.resolve(if (n == 1) base.name else "${base.nameWithoutExtension} ($n).${base.extension}".trimEnd('.')) }
+        .first { !it.exists() }
+    try {
+        file.copyTo(target)
+    } catch (e: IOException) {
+        target.delete()
+        throw e
+    }
+    file.delete()
+    return target
+}
+
+/** Leva para Downloads/syno o que ficou na pasta do app por falta de acesso; devolve quantos foram. */
+fun rescueDownloads(context: Context): Int {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || !canBrowseFiles(context)) return 0
+    val waiting = ownDownloads(context)?.listFiles { f -> f.isFile }.orEmpty()
+    val moved = waiting.map { moveInto(publicDownloads(), it, it.name).path }
+    if (moved.isNotEmpty()) MediaScannerConnection.scanFile(context, moved.toTypedArray(), null, null)
+    return moved.size
+}
+
+/** Leva o arquivo recebido para Downloads/syno, à vista dos outros apps. Nulo se, sem acesso, ficou na pasta do app. */
 fun moveToDownloads(context: Context, received: File, name: String): Uri? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-        // Antes do Android 10, gravar em Downloads exigiria acesso a todo o armazenamento.
-        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: throw IOException("sem armazenamento")
-        val base = File(name)
-        val target = generateSequence(1) { it + 1 }
-            .map { n -> dir.resolve(if (n == 1) name else "${base.nameWithoutExtension} ($n).${base.extension}".trimEnd('.')) }
-            .first { !it.exists() }
-        received.copyTo(target)
-        received.delete()
+    if (needsAccessToSave(context)) {
+        moveInto(ownDownloads(context) ?: throw IOException("sem armazenamento"), received, name)
         return null
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        val saved = moveInto(publicDownloads(), received, name)
+        MediaScannerConnection.scanFile(context, arrayOf(saved.path), null, null)
+        return FileProvider.getUriForFile(context, "${context.packageName}.files", saved)
     }
     val resolver = context.contentResolver
     val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())

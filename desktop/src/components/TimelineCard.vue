@@ -52,8 +52,8 @@ function clear() {
 h3 { margin-top: 20px; font-weight: 400; }
 ol { list-style: none; }
 li { display: flex; gap: 14px; padding: 10px 0; }
-time { flex: none; width: 40px; padding-top: 2px; color: var(--soft-text); }
+time { flex: none; width: 40px; padding-top: 2px; color: var(--label); }
 li p { overflow-wrap: anywhere; }
 .info { font-size: 13px; color: var(--secondary); }
-.none { margin-top: 20px; font-size: 20px; font-weight: 300; letter-spacing: -0.02em; color: var(--muted); }
+.none { margin-top: 20px; font-size: 20px; font-weight: 300; letter-spacing: -0.02em; color: var(--label); }
 </style>

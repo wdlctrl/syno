@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,13 +14,23 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.edit
+import androidx.core.graphics.drawable.toDrawable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import com.wdlctrl.syno.ui.Look
 import com.wdlctrl.syno.ui.MainScreen
 import com.wdlctrl.syno.ui.NEEDS_NOTIFICATION_ACCESS
 import com.wdlctrl.syno.ui.ShelfActions
+import com.wdlctrl.syno.ui.SynoColors
 import com.wdlctrl.syno.ui.SynoTheme
 
 class MainActivity : ComponentActivity() {
@@ -41,13 +52,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val transparent = android.graphics.Color.TRANSPARENT
-        enableEdgeToEdge(SystemBarStyle.dark(transparent), SystemBarStyle.dark(transparent))
         if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        val saved = Look.entries.find { it.name == preferences.getString("look", null) } ?: Look.ESCURO
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        // Antes da primeira tela, para a abertura já sair nas cores certas.
+        applyLook(isLight(saved, night))
         setContent {
             val state by syno.state.collectAsStateWithLifecycle()
+            var look by remember { mutableStateOf(saved) }
+            val light = isLight(look, isSystemInDarkTheme())
+            LaunchedEffect(light) { applyLook(light) }
             SynoTheme {
                 MainScreen(
                     state = state,
@@ -71,7 +87,10 @@ class MainActivity : ComponentActivity() {
                         putClipboard = ::shelveClipboard,
                         putFiles = { pickForShelf.launch("*/*") },
                         copy = { syno.copyFromShelf(it) },
-                        save = { syno.saveFromShelf(it) },
+                        save = {
+                            if (needsAccessToSave(this)) askStorage.launch(STORAGE_PERMISSIONS)
+                            syno.saveFromShelf(it)
+                        },
                         remove = { syno.unshelve(it.id) },
                     ),
                     onSendFiles = { pickFiles.launch("*/*") },
@@ -80,9 +99,27 @@ class MainActivity : ComponentActivity() {
                     onClosePairing = { syno.closePairing() },
                     onPair = { syno.pair(it) },
                     onScanQr = ::openScanner,
+                    look = look,
+                    onLook = {
+                        look = it
+                        preferences.edit { putString("look", it.name) }
+                    },
                 )
             }
         }
+    }
+
+    private val preferences by lazy { getSharedPreferences("look", MODE_PRIVATE) }
+
+    private fun isLight(look: Look, night: Boolean) = look == Look.CLARO || look == Look.SISTEMA && !night
+
+    /** O fundo da janela aparece antes da primeira tela e ao abrir o teclado. */
+    private fun applyLook(light: Boolean) {
+        SynoColors.use(light)
+        val transparent = android.graphics.Color.TRANSPARENT
+        val style = if (light) SystemBarStyle.light(transparent, transparent) else SystemBarStyle.dark(transparent)
+        enableEdgeToEdge(style, style)
+        window.setBackgroundDrawable(SynoColors.bg.toArgb().toDrawable())
     }
 
     override fun onStart() {

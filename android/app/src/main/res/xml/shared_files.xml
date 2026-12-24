@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Só a imagem que o PC mandou para o clipboard. -->
+<!-- A imagem que o PC mandou para o clipboard e os recebidos, para abrir pela notificação. -->
 <paths>
     <cache-path name="copiadas" path="copiadas/" />
+    <external-path name="recebidos" path="Download/syno/" />
 </paths>

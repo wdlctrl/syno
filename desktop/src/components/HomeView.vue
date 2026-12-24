@@ -41,8 +41,8 @@ const batteryText = computed(() => {
 });
 
 const batteryColor = computed(() => {
-  if (!props.online) return 'var(--border)';
-  return props.status!.battery_level <= 20 && !props.status!.charging ? '#991b1b' : '#cc4400';
+  if (!props.online) return 'var(--line)';
+  return props.status!.battery_level <= 20 && !props.status!.charging ? 'var(--charge-low)' : 'var(--charge)';
 });
 
 const battery = computed(() => props.capabilities.Battery);
@@ -126,7 +126,7 @@ const controlsMessage = computed(() => {
             </template>
             <div v-else>
               <p class="soft">{{ missing }}</p>
-              <button v-if="battery?.available && !battery.enabled" class="link" @click="emit('toggle', 'Battery', true)">ligar</button>
+              <button v-if="battery?.available && !battery.enabled" class="link now" @click="emit('toggle', 'Battery', true)">ligar</button>
             </div>
           </div>
         </div>
@@ -185,7 +185,7 @@ const controlsMessage = computed(() => {
           </button>
         </div>
         <p v-if="controlsMessage" class="soft controls-message">{{ controlsMessage }}</p>
-        <button v-if="controlling?.available && !controlling.enabled" class="link" @click="emit('toggle', 'PhoneControls', true)">ligar</button>
+        <button v-if="controlling?.available && !controlling.enabled" class="link now" @click="emit('toggle', 'PhoneControls', true)">ligar</button>
       </section>
       <ShelfCard :items="shelf" :capability="capabilities.Shelf" :now="now" @toggle="(key, enabled) => emit('toggle', key, enabled)" @notify="(message, error) => emit('notify', message, error)" />
       <TimelineCard class="grow" :entries="timeline" :name-of="nameOf" :now="now" @clear="emit('clearTimeline')" />
@@ -194,7 +194,8 @@ const controlsMessage = computed(() => {
 </template>
 
 <style scoped>
-.home { display: flex; flex-wrap: wrap; gap: 16px; min-height: 100%; }
+/* Misturado ao fundo, para o texto em `fg` continuar legível por cima. */
+.home { --charge: color-mix(in srgb, var(--accent) 80%, var(--bg)); --charge-low: color-mix(in srgb, var(--danger) 55%, var(--bg)); display: flex; flex-wrap: wrap; gap: 16px; min-height: 100%; }
 .main-column, .side-column { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .main-column { flex: 2 1 560px; }
 .side-column { flex: 1 1 330px; }
@@ -205,7 +206,7 @@ const controlsMessage = computed(() => {
 
 .phone-card { display: flex; flex-wrap: wrap; gap: 24px 32px; padding: 20px; }
 .phone-side { flex: 1 1 320px; min-width: 0; display: flex; align-items: center; gap: 20px; }
-.phone { position: relative; flex: none; width: 98px; height: 196px; border: 1px solid var(--border-strong); border-radius: 18px; background: #000; overflow: hidden; }
+.phone { position: relative; flex: none; width: 98px; height: 196px; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--bg); overflow: hidden; }
 .charge { position: absolute; inset: auto 0 0; transition: height 0.4s ease; }
 .reading { position: absolute; left: 12px; right: 4px; bottom: 14px; }
 .reading b { display: block; font-size: 32px; font-weight: 200; letter-spacing: -0.04em; line-height: 1; }
@@ -213,23 +214,23 @@ const controlsMessage = computed(() => {
 .facts { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 h1 { font-size: 32px; font-weight: 200; letter-spacing: -0.04em; line-height: 1.1; overflow-wrap: anywhere; }
 h1 + p { margin-top: 6px; }
-.bar { height: 3px; margin-bottom: 10px; border-radius: 2px; background: var(--border); }
+.bar { height: 3px; margin-bottom: 10px; border-radius: 2px; background: var(--line); }
 .bar div { height: 100%; border-radius: 2px; background: var(--fg); }
 .lines span { display: block; line-height: 1.7; }
 
 .shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px; }
-.shortcut { min-height: 104px; padding: 14px 16px; border-radius: 16px; background: var(--fill); display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; text-align: left; font-weight: 500; }
+.shortcut { min-height: 104px; padding: 14px 16px; border-radius: 16px; background: var(--raised); display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; text-align: left; font-weight: 500; }
 .shortcut:disabled { color: var(--secondary); }
-.shortcut.send { background: var(--fg); color: #000; }
-.shortcut.send:disabled { opacity: 0.4; }
+.shortcut.send { background: var(--fg); color: var(--bg); }
+.shortcut.send:disabled { background: var(--raised); color: var(--faint); }
 
-.shortcut small { display: block; margin-top: 2px; font-weight: 400; color: var(--soft-text); }
+.shortcut small { display: block; margin-top: 2px; font-weight: 400; color: var(--label); }
 .shortcut small.on { color: var(--accent-text); }
 
 .controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
-.controls button { min-height: 68px; padding: 10px 14px; border-radius: 12px; background: var(--fill); color: var(--text); display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; font: 12px var(--font-mono); }
-.controls button:disabled { color: var(--muted); }
-.controls button[aria-pressed='true'], .shortcut.ringing { background: var(--accent); color: #000; }
-.shortcut.ringing small { color: #000; }
+.controls button { min-height: 68px; padding: 10px 14px; border-radius: 12px; background: var(--raised); color: var(--text); display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; font: 12px var(--font-mono); }
+.controls button:disabled { color: var(--label); }
+.controls button[aria-pressed='true'], .shortcut.ringing { background: var(--accent); color: var(--on-accent); }
+.shortcut.ringing small { color: var(--on-accent); }
 .controls-message { margin-top: 10px; }
 </style>

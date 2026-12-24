@@ -4,9 +4,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import AppsView from './components/AppsView.vue';
+import DeviceBar from './components/DeviceBar.vue';
+import OptionPicker from './components/OptionPicker.vue';
 import FilesView from './components/FilesView.vue';
 import HomeView from './components/HomeView.vue';
 import PairingDrawer from './components/PairingDrawer.vue';
+import { theme, themes } from './theme';
 import {
   ago, capabilityGroups, capabilityLabel, plain,
   type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer, type PhoneApp, type ShelfItem, type PhoneControls, type PhoneNotifications, type TimelineEntry, type Transfer,
@@ -85,6 +88,7 @@ function notify(message: string, error = false) {
 async function loadDevices() {
   try {
     devices.value = await invoke<DeviceInfo[]>('get_paired_devices');
+    if (!selected.value && devices.value.some((d) => d.id === localStorage.getItem('device'))) selectedId.value = localStorage.getItem('device');
     if (!selected.value) {
       const first = devices.value.find((d) => connected.value.has(d.id)) ?? devices.value[0];
       selectedId.value = first?.id ?? null;
@@ -119,7 +123,9 @@ async function loadSelected() {
 }
 
 async function select(id: string) {
+  if (id === selectedId.value) return;
   selectedId.value = id;
+  localStorage.setItem('device', id);
   capabilities.value = {};
   await loadSelected().catch((e) => notify(String(e), true));
 }
@@ -348,14 +354,17 @@ onUnmounted(() => {
 <template>
   <div class="shell">
     <header data-tauri-drag-region>
+      <div class="status" data-tauri-drag-region>
+        <DeviceBar :devices="devices" :selected="selectedId" :connected="connected" :now="now" @select="select" />
+        <div class="window-buttons">
+          <button aria-label="Minimizar" @click="minimize"><svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg></button>
+          <button aria-label="Maximizar" @click="maximize"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z" /></svg></button>
+          <button aria-label="Fechar para a bandeja" @click="close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+        </div>
+      </div>
       <nav ref="nav" aria-label="Seções">
         <button v-for="t in tabs" :key="t" :class="{ active: t === tab }" :aria-current="t === tab ? 'page' : undefined" @click="open(t)">{{ t }}</button>
       </nav>
-      <div class="window-buttons">
-        <button aria-label="Minimizar" @click="minimize"><svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg></button>
-        <button aria-label="Maximizar" @click="maximize"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z" /></svg></button>
-        <button aria-label="Fechar para a bandeja" @click="close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
-      </div>
     </header>
 
     <div class="content">
@@ -446,6 +455,10 @@ onUnmounted(() => {
             </button>
           </section>
           <section>
+            <h2 class="mono soft">tema</h2>
+            <OptionPicker v-model="theme" class="theme" label="Tema" :options="themes" />
+          </section>
+          <section>
             <h2 class="mono soft">privacidade</h2>
             <dl>
               <div><dt>Conexões</dt><dd class="mono">só na rede local</dd></div>
@@ -474,7 +487,7 @@ onUnmounted(() => {
       <label v-if="selected && (tab === 'início' || tab === 'recursos' || tab === 'arquivos' || tab === 'apps')">
         <span aria-hidden="true">&gt;</span>
         <input v-model="query" type="text" :aria-label="filterLabel" :placeholder="filterLabel" autocomplete="off" spellcheck="false" @keydown.esc="query = ''">
-        <button v-if="query" class="link" @click="query = ''">[esc]</button>
+        <button v-if="query" class="link" @click="query = ''">esc</button>
       </label>
       <p class="mono" :class="{ danger: toast?.error }" aria-live="polite">{{ toast?.message }}</p>
     </footer>
@@ -485,23 +498,25 @@ onUnmounted(() => {
 
 <style scoped>
 .shell { height: 100%; padding: 14px clamp(16px, 2.5vw, 32px) 18px; display: flex; flex-direction: column; gap: 16px; }
-header { display: flex; align-items: flex-start; gap: 16px; }
-nav { flex: 1; min-width: 0; display: flex; gap: 28px; overflow-x: auto; scrollbar-width: none; white-space: nowrap; pointer-events: none; }
-nav button { pointer-events: auto; flex: none; padding-bottom: 6px; font-size: 44px; font-weight: 200; letter-spacing: -0.04em; line-height: 1.2; color: var(--faint); transition: color 0.2s ease; }
+header { display: flex; flex-direction: column; }
+.status { display: flex; align-items: center; gap: 16px; }
+nav { min-width: 0; display: flex; align-items: baseline; gap: 20px; overflow-x: auto; scrollbar-width: none; white-space: nowrap; pointer-events: none; }
+nav button { pointer-events: auto; flex: none; font-size: 30px; font-weight: 200; letter-spacing: -0.9px; line-height: 36px; color: var(--faint); transition: color 0.2s ease; }
 nav button:hover { color: var(--secondary); }
-nav button.active { color: var(--fg); }
+nav button.active { font-size: 53px; letter-spacing: -2.1px; line-height: 60px; color: var(--fg); }
 .window-buttons { flex: none; display: flex; margin-right: -10px; }
 .window-buttons button { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; color: var(--secondary); }
-.window-buttons button:hover { background: var(--fill); color: var(--fg); }
+.window-buttons button:hover { background: var(--raised); color: var(--fg); }
 .window-buttons svg { width: 16px; height: 16px; }
 
 .content { flex: 1; min-height: 0; margin: 0 -12px; padding: 0 12px; overflow-y: auto; scrollbar-width: none; }
 .empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; font-size: 26px; font-weight: 300; letter-spacing: -0.03em; color: var(--secondary); }
-.context { padding: 10px 0 8px; border-top: 1px solid var(--fill); color: var(--secondary); }
+.context { padding: 10px 0 8px; border-top: 1px solid var(--raised); color: var(--secondary); }
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px 32px; margin: 0 -12px; }
 .columns h2 { padding: 6px 12px; }
 .wide { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 32px; margin-bottom: 10px; }
 .wide h2 { grid-column: 1 / -1; }
+.theme { padding: 6px 12px; }
 .device { display: flex; align-items: center; }
 .device .link { flex: none; padding: 0 12px; }
 dl div { min-height: 44px; padding: 4px 12px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
@@ -510,12 +525,13 @@ dd { color: var(--secondary); text-align: right; }
 .transfers { max-height: 150px; overflow-y: auto; list-style: none; font: 12px var(--font-mono); }
 .transfers li { position: relative; min-height: 46px; display: flex; align-items: center; gap: 16px; }
 .transfers .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); }
-.progress { position: absolute; inset: 0 0 auto; height: 2px; background: var(--border); }
+.progress { position: absolute; inset: 0 0 auto; height: 2px; background: var(--line); }
 .progress div { height: 100%; background: var(--fg); transition: width 0.15s linear; }
 
 footer { min-height: 46px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
-footer label { flex: 1 1 320px; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: var(--field); border: 1px solid var(--border); border-radius: 12px; font: 500 14px var(--font-mono); color: var(--accent-text); }
-footer label:focus-within { border-color: var(--muted); }
+footer label { flex: 1 1 320px; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; font: 500 14px var(--font-mono); color: var(--accent-text); }
+footer label:focus-within { border-color: var(--label); }
 footer input { flex: 1; min-width: 0; height: 44px; font: 400 14px var(--font-mono); color: var(--fg); outline: none; }
+footer input::placeholder { color: var(--label); opacity: 1; }
 footer p { flex: 1 1 320px; color: var(--secondary); }
 </style>

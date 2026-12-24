@@ -198,6 +198,13 @@ class SynoRepository(private val app: Context) : EventListener {
                 canBrowse = canBrowseFiles(app),
             )
         }
+        try {
+            val moved = withContext(Dispatchers.IO) { rescueDownloads(app) }
+            if (moved > 0) _notices.emit(Notice(if (moved == 1) "1 arquivo levado para Downloads/syno" else "$moved arquivos levados para Downloads/syno"))
+        } catch (e: IOException) {
+            // Continuam na pasta do app, para tentar na próxima vez.
+            Log.w("syno", "recebidos não foram para Downloads", e)
+        }
         node().setSharedRoot(sharedRoot(app)?.path)
     }
 
@@ -400,8 +407,8 @@ class SynoRepository(private val app: Context) : EventListener {
     fun saveFromShelf(item: ShelfItem) = launch {
         val file = File(node().saveFromShelf(item.id))
         try {
-            withContext(Dispatchers.IO) { moveToDownloads(app, file, item.name ?: file.name) }
-            _notices.emit(Notice("salvo em Downloads/syno"))
+            val uri = withContext(Dispatchers.IO) { moveToDownloads(app, file, item.name ?: file.name) }
+            _notices.emit(Notice(if (uri == null) "salvo na pasta do syno; dê o acesso para ir a Downloads" else "salvo em Downloads/syno"))
         } catch (e: IOException) {
             Log.w("syno", "arquivo da prateleira não foi para Downloads", e)
             file.delete()

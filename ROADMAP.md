@@ -18,6 +18,8 @@ Esforço: **P** pequeno, **M** médio, **G** grande. É uma comparação entre o
 - [x] Envio de arquivos nos dois sentidos
 - [x] Retomada automática de envios interrompidos (até 5 minutos)
 - [x] Ícone novo, na identidade do Akoue e do Hodie
+- [x] Tema claro, e cores, fontes e botões no padrão do merum
+- [x] Trocar de aparelho no PC com um clique, em qualquer aba
 
 ---
 
@@ -69,6 +71,19 @@ Preenche os espaços "em breve" da tela inicial. Notificações e mídia usam a 
 Começa pelo sentido único, que já atende ao backup do Hodie. Os dois sentidos vêm depois.
 
 **Pronta quando:** dá para achar uma foto no telefone e trazê-la para o PC sem cabo e sem tocar no aparelho, e o Syncthing pode ser desinstalado.
+
+## Depois da etapa 3 — Fila de músicas
+
+Pedido em 23/12/2026. O telefone de música é o Redmi, com o Akoue.
+
+- [ ] **M** Ver no PC as próximas músicas, junto do controle de mídia
+- [ ] **P** Tocar uma música da fila com um clique
+
+**O que já se sabe:** o Akoue publica a fila inteira na sessão de mídia do Android, diz qual item está tocando e aceita pular para outro. O syno já lê essa sessão, então o Akoue não deve precisar mudar. Falta o syno ler a fila e mandar ao PC só um trecho (a atual e as próximas), porque ela pode ter milhares de músicas.
+
+**Cuidados:** a mensagem nova não pode derrubar a conexão com uma versão antiga do syno. Outros players só mostram a fila se também a publicarem. O Redmi precisa estar com o acesso a notificações ligado.
+
+**Pronta quando:** dá para ver e escolher a próxima música do Redmi sem sair do PC.
 
 ## Etapa 4 — Telefone como controle do PC
 

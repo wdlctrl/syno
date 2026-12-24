@@ -89,7 +89,7 @@ const filled = (value: number, max: number) => ({ '--filled': `${max ? Math.min(
     <template v-if="message">
       <h2 class="mono soft">controles de mídia</h2>
       <p class="soft message">{{ message }}</p>
-      <button v-if="capability?.available && !capability.enabled" class="link" @click="emit('toggle', 'MediaControls', true)">ligar</button>
+      <button v-if="capability?.available && !capability.enabled" class="link now" @click="emit('toggle', 'MediaControls', true)">ligar</button>
     </template>
     <template v-else-if="media">
       <div class="track">
@@ -128,7 +128,7 @@ const filled = (value: number, max: number) => ({ '--filled': `${max ? Math.min(
 .split { display: flex; justify-content: space-between; }
 .track { display: flex; align-items: center; gap: 14px; }
 img, .cover { flex: none; width: 76px; height: 76px; border-radius: 12px; object-fit: cover; }
-.cover { display: grid; place-items: center; background: var(--fill); color: var(--muted); }
+.cover { display: grid; place-items: center; background: var(--raised); color: var(--label); }
 .names { min-width: 0; }
 .names p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .title { font-size: 18px; font-weight: 500; }
@@ -138,18 +138,18 @@ img, .cover { flex: none; width: 76px; height: 76px; border-radius: 12px; object
 .controls { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
 .controls button { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--fg); }
 .controls button:first-child { margin-left: -11px; }
-.controls button:not(:disabled):hover { background: var(--fill); }
+.controls button:not(:disabled):hover { background: var(--raised); }
 .controls button:disabled { color: var(--faint); }
 .controls button svg { fill: currentColor; stroke-linejoin: round; }
-.controls .main { background: var(--fg); color: #000; }
+.controls .main { background: var(--fg); color: var(--bg); }
 .controls .main:not(:disabled):hover { background: var(--text); }
-.volume { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; margin-left: 12px; color: var(--soft-text); }
+.volume { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; margin-left: 12px; color: var(--label); }
 .volume svg { flex: none; width: 18px; height: 18px; }
 
 /* A área de toque é bem mais alta que a linha. */
 input[type='range'] { appearance: none; display: block; width: 100%; min-width: 0; height: 24px; background: none; cursor: pointer; }
 input[type='range']:disabled { cursor: default; }
-input[type='range']::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--fg) var(--filled), var(--border-strong) var(--filled)); }
+input[type='range']::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--fg) var(--filled), var(--line) var(--filled)); }
 input[type='range']::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -4.5px; border-radius: 50%; background: var(--fg); }
 input[type='range']:disabled::-webkit-slider-thumb { visibility: hidden; }
 </style>

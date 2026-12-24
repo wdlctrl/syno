@@ -92,14 +92,13 @@ onUnmounted(() => { request++; });
 </template>
 
 <style scoped>
-.apps { min-height: 100%; display: flex; flex-direction: column; border-top: 1px solid var(--fill); }
+.apps { min-height: 100%; display: flex; flex-direction: column; border-top: 1px solid var(--raised); }
 .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 24px; min-height: 44px; }
 .tools { display: flex; flex-wrap: wrap; gap: 0 16px; }
-.link:disabled { color: var(--soft-text); }
 ul { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; padding: 6px 0 12px; }
 li { min-width: 0; display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 16px; background: var(--surface); }
 img, .blank { flex: none; width: 44px; height: 44px; border-radius: 10px; }
-.blank { background: var(--fill); }
+.blank { background: var(--raised); }
 li div { min-width: 0; }
 li p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notice { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 40px 0; text-align: center; font-size: 20px; font-weight: 300; letter-spacing: -0.02em; color: var(--secondary); }

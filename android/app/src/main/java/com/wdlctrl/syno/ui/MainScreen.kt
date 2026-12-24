@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -52,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -62,7 +62,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.wdlctrl.syno.Notice
 import com.wdlctrl.syno.Pairing
@@ -102,6 +101,8 @@ fun MainScreen(
     onClosePairing: () -> Unit,
     onPair: (String) -> Unit,
     onScanQr: () -> Unit,
+    look: Look,
+    onLook: (Look) -> Unit,
 ) {
     val pager = rememberPagerState { TABS.size }
     val scope = rememberCoroutineScope()
@@ -135,7 +136,7 @@ fun MainScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             )
             Panorama(pager.targetPage, openTab)
-            HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = SynoColors.border)
+            HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = SynoColors.line)
 
             HorizontalPager(pager, Modifier.weight(1f)) { page ->
                 when (page) {
@@ -147,7 +148,7 @@ fun MainScreen(
                         if (enabled && missing) openTab(TABS.lastIndex)
                     }
                     2 -> Shelf(state, query, shelf) { onToggle("Shelf", true) }
-                    else -> Settings(state, query, onOpenNotificationAccess, onOpenSilenceAccess, onOpenFileAccess, onOpenAppInfo, onMuteApp)
+                    else -> Settings(state, query, onOpenNotificationAccess, onOpenSilenceAccess, onOpenFileAccess, onOpenAppInfo, onMuteApp, look, onLook)
                 }
             }
             state.transfers.forEach { TransferRow(it) { onCancelTransfer(it.id) } }
@@ -182,15 +183,17 @@ private fun Panorama(selected: Int, onSelect: (Int) -> Unit) {
     Box(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         Row(Modifier.horizontalScroll(scroll).padding(start = 20.dp)) {
             TABS.forEachIndexed { index, title ->
+                val current = index == selected
                 Text(
                     title,
-                    style = sans(40, if (index == selected) SynoColors.fg else SynoColors.border, FontWeight.ExtraLight)
-                        .copy(letterSpacing = (-0.04).em),
+                    style = sans(if (current) 53 else 30, if (current) SynoColors.fg else SynoColors.faint, FontWeight.ExtraLight)
+                        .copy(letterSpacing = if (current) (-2.1).sp else (-0.9).sp),
                     maxLines = 1,
                     modifier = Modifier
+                        .alignByBaseline()
                         .onSizeChanged { widths[index] = it.width }
                         .clickable(remember { MutableInteractionSource() }, indication = null) { onSelect(index) }
-                        .padding(end = 24.dp),
+                        .padding(end = 18.dp),
                 )
             }
         }
@@ -213,7 +216,7 @@ private fun Devices(state: SynoState, query: String, onSelect: (String) -> Unit,
     LazyColumn(Modifier.fillMaxSize()) {
         items(state.devices.filter { it.name.contains(query, ignoreCase = true) }, key = { it.id }) { device ->
             DeviceRow(device, device.id == state.selectedId, { onSelect(device.id) }, { onRemove(device.id) })
-            HorizontalDivider(color = SynoColors.fill)
+            HorizontalDivider(color = SynoColors.raised)
         }
     }
 }
@@ -228,15 +231,15 @@ private fun DeviceRow(device: Device, selected: Boolean, onClick: () -> Unit, on
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     device.name,
-                    style = sans(16, if (selected) SynoColors.accent else SynoColors.text, if (selected) FontWeight.Medium else FontWeight.Normal),
+                    style = sans(16, if (selected) SynoColors.accentText else SynoColors.text, if (selected) FontWeight.Medium else FontWeight.Normal),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
-                Badge(device.platform, device.connected)
+                Text(device.platform, style = mono())
             }
             Row {
                 Text(
                     if (device.connected) "conectado" else "fora de alcance",
-                    style = mono(color = if (device.connected) SynoColors.accent else SynoColors.muted),
+                    style = mono(color = if (device.connected) SynoColors.accentText else SynoColors.label),
                 )
                 Text(" • ${device.osVersion} • ${device.appVersion}", style = mono(), maxLines = 1)
             }
@@ -276,10 +279,10 @@ private fun FeatureRow(feature: Feature, onToggle: (Boolean) -> Unit) {
 
 @Composable
 private fun NotificationSettings(state: SynoState, query: String, onOpenAccess: () -> Unit, onOpenAppInfo: () -> Unit, onMute: (String, Boolean) -> Unit) {
-    SynoCard("notificações e mídia no PC") {
+    SynoSection("notificações e mídia no PC") {
         if (!state.notificationAccess) {
             Text("o Android pede que você dê ao syno o acesso às notificações, que também libera os controles de mídia", style = mono())
-            SynoButton("dar acesso", onOpenAccess, accent = true)
+            SynoButton("dar acesso", onOpenAccess)
             // Desde o Android 13, apps instalados por um arquivo APK começam com esse acesso travado.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Text("o Android bloqueou?", style = sans(15), modifier = Modifier.padding(top = 8.dp))
@@ -291,7 +294,7 @@ private fun NotificationSettings(state: SynoState, query: String, onOpenAccess: 
                 ).forEach { Text(it, style = mono()) }
                 SynoButton("abrir informações do app", onOpenAppInfo)
             }
-            return@SynoCard
+            return@SynoSection
         }
         Text("o que estiver desligado aqui não sai do telefone", style = mono())
         val apps = state.notificationApps.filter { it.label.contains(query, ignoreCase = true) }
@@ -302,7 +305,7 @@ private fun NotificationSettings(state: SynoState, query: String, onOpenAccess: 
                 SynoSwitch(!app.muted, { onMute(app.id, !it) })
             }
         }
-        Text("tirar o acesso do syno", style = mono(color = SynoColors.accent), modifier = Modifier.clickable(onClick = onOpenAccess).padding(vertical = 12.dp))
+        Command("tirar o acesso do syno", onOpenAccess, Modifier.offset(x = (-4).dp))
     }
 }
 
@@ -315,26 +318,31 @@ private fun Settings(
     onOpenFileAccess: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onMute: (String, Boolean) -> Unit,
+    look: Look,
+    onLook: (Look) -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(36.dp),
     ) {
         NotificationSettings(state, query, onOpenAccess, onOpenAppInfo, onMute)
-        if (!state.canBrowse) SynoCard("arquivos pelo PC") {
+        if (!state.canBrowse) SynoSection("arquivos pelo PC") {
             Text("para o PC ver as pastas, baixar e enviar arquivos, o Android pede o acesso a todos os arquivos", style = mono())
             SynoButton("dar acesso", onOpenFileAccess)
         }
-        if (!state.canSilence) SynoCard("silêncio pelo PC") {
+        if (!state.canSilence) SynoSection("silêncio pelo PC") {
             Text("para o PC pôr o telefone em silêncio, o Android pede o acesso ao \"não perturbe\"", style = mono())
             SynoButton("dar acesso", onOpenSilenceAccess)
         }
         // A Xiaomi impede os apps de iniciar sozinhos e não informa se o usuário já liberou.
-        if (Build.MANUFACTURER.equals("xiaomi", ignoreCase = true)) SynoCard("voltar sozinho") {
+        if (Build.MANUFACTURER.equals("xiaomi", ignoreCase = true)) SynoSection("voltar sozinho") {
             Text("para o syno voltar depois de reiniciar o telefone, ligue \"início automático\" nas informações do app", style = mono())
             SynoButton("abrir informações do app", onOpenAppInfo)
         }
-        SynoCard("privacidade") {
+        SynoSection("tema") {
+            SynoOptions(Look.entries.map { it to it.label }, look, onLook)
+        }
+        SynoSection("privacidade") {
             listOf(
                 "conexões apenas na rede local",
                 "criptografia de ponta a ponta (TLS 1.3)",
@@ -342,7 +350,7 @@ private fun Settings(
                 "chave guardada nos dados privados do app, fora do backup",
             ).forEach { Text(it, style = mono()) }
         }
-        SynoCard("clipboard") {
+        SynoSection("clipboard") {
             Text("o que o PC envia chega mesmo com o app fechado", style = mono())
             Text("para enviar ao PC, use o botão abaixo ou Compartilhar em outro app: o Android não deixa ler o clipboard em segundo plano", style = mono())
         }
@@ -352,8 +360,8 @@ private fun Settings(
 @Composable
 private fun TransferRow(transfer: Transfer, onCancel: () -> Unit) {
     val done = if (transfer.size == 0uL) 1f else (transfer.transferred.toDouble() / transfer.size.toDouble()).toFloat()
-    Column(Modifier.fillMaxWidth().background(SynoColors.bar)) {
-        Box(Modifier.fillMaxWidth().height(2.dp).background(SynoColors.border)) {
+    Column(Modifier.fillMaxWidth().background(SynoColors.surface)) {
+        Box(Modifier.fillMaxWidth().height(2.dp).background(SynoColors.line)) {
             Box(Modifier.fillMaxWidth(done.coerceIn(0f, 1f)).height(2.dp).background(SynoColors.fg))
         }
         Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -362,7 +370,7 @@ private fun TransferRow(transfer: Transfer, onCancel: () -> Unit) {
                 style = mono(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             Text("${if (transfer.outcome is Outcome.Waiting) "aguardando conexão · " else ""}${(done * 100).toInt()}%", style = mono(color = SynoColors.text))
-            Text("cancelar", style = mono(color = SynoColors.accent), modifier = Modifier.clickable(onClick = onCancel).padding(horizontal = 12.dp, vertical = 16.dp))
+            Command("cancelar", onCancel, Modifier.padding(horizontal = 8.dp))
         }
     }
 }
@@ -371,7 +379,7 @@ private fun TransferRow(transfer: Transfer, onCancel: () -> Unit) {
 private fun BottomBar(selected: Device?, onPair: () -> Unit, onSendFiles: () -> Unit, onSend: () -> Unit) {
     val connected = selected?.connected == true
     Row(
-        Modifier.fillMaxWidth().background(SynoColors.bar).navigationBarsPadding().padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().background(SynoColors.surface).navigationBarsPadding().padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -394,7 +402,7 @@ private fun PairingSheet(pairing: Pairing?, onClose: () -> Unit, onPair: (String
     LaunchedEffect(pairing != null) { focus.clearFocus() }
     AnimatedVisibility(pairing != null, enter = fadeIn(), exit = fadeOut()) {
         Box(
-            Modifier.fillMaxSize().background(Color(0xC7000000))
+            Modifier.fillMaxSize().background(SynoColors.scrim)
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClose)
         )
     }
@@ -407,8 +415,8 @@ private fun PairingSheet(pairing: Pairing?, onClose: () -> Unit, onPair: (String
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(SynoColors.sheet, shape)
-                    .border(1.dp, SynoColors.border, shape)
+                    .background(SynoColors.surface, shape)
+                    .border(1.dp, SynoColors.line, shape)
                     // Tocar no painel não fecha.
                     .clickable(remember { MutableInteractionSource() }, indication = null) {}
                     .imePadding()
@@ -419,7 +427,7 @@ private fun PairingSheet(pairing: Pairing?, onClose: () -> Unit, onPair: (String
             ) {
                 Text("parear dispositivo", style = sans(16, weight = FontWeight.Medium))
                 Text("os dois precisam estar na mesma rede", style = mono())
-                SynoButton("escanear QR code do computador", onScanQr, Modifier.fillMaxWidth(), enabled = !busy, accent = true)
+                SynoButton("escanear QR code do computador", onScanQr, Modifier.fillMaxWidth(), enabled = !busy)
 
                 Text("ou digite o código que o computador mostra", style = mono())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -443,14 +451,14 @@ private fun PairingSheet(pairing: Pairing?, onClose: () -> Unit, onPair: (String
 private fun Toast(notice: Notice) {
     Row(
         Modifier
-            .background(SynoColors.fill, CircleShape)
-            .border(1.dp, SynoColors.border, CircleShape)
+            .background(SynoColors.raised, CircleShape)
+            .border(1.dp, SynoColors.line, CircleShape)
             .padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Dot(!notice.isError)
-        Text(notice.text, style = mono(12, if (notice.isError) SynoColors.dangerText else SynoColors.text))
+        Text(notice.text, style = mono(12, if (notice.isError) SynoColors.danger else SynoColors.text))
     }
 }
 

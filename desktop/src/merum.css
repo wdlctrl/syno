@@ -1,0 +1,59 @@
+/* Cores, medidas e fontes da família: vêm de ../merum/saida/merum.css. Mude lá, não aqui. */
+:root, [data-theme="escuro"] {
+  --bg: #000000;
+  --surface: #0c0c0e;
+  --raised: #18181b;
+  --line: #27272a;
+  --line-strong: #71717a;
+  --faint: #52525b;
+  --label: #8a8a93;
+  --secondary: #a1a1aa;
+  --text: #f4f4f5;
+  --fg: #ffffff;
+  --accent: #ff5500;
+  --accent-text: #ff7733;
+  --on-accent: #000000;
+  --warn: #f59e0b;
+  --danger: #f87171;
+  --brand: #ff5500;
+  --ink: #f2f2f2;
+}
+[data-theme="claro"] {
+  --bg: #fafafa;
+  --surface: #f1f1f3;
+  --raised: #ebebee;
+  --line: #d4d4d8;
+  --line-strong: #71717a;
+  --faint: #a1a1aa;
+  --label: #63636b;
+  --secondary: #52525b;
+  --text: #18181b;
+  --fg: #09090b;
+  --accent: #ff5500;
+  --accent-text: #bd3f00;
+  --on-accent: #000000;
+  --warn: #a94e08;
+  --danger: #c82121;
+  --brand: #ff5500;
+  --ink: #09090b;
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-5: 20px;
+  --space-9: 36px;
+  --touch: 44px;
+  --radius-command: 6px;
+  --radius: 12px;
+  --radius-pill: 999px;
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+@font-face { font-family: "Inter"; src: url("./fonts/inter_200.ttf") format("truetype"); font-weight: 200; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("./fonts/inter_300.ttf") format("truetype"); font-weight: 300; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("./fonts/inter_400.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("./fonts/inter_500.ttf") format("truetype"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("./fonts/inter_600.ttf") format("truetype"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("./fonts/jbmono_400.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("./fonts/jbmono_500.ttf") format("truetype"); font-weight: 500; font-display: swap; }

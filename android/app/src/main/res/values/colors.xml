@@ -1,21 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Pure black for OLED -->
     <color name="bg_pure">#FF000000</color>
-    <color name="surface_1">#FF0C0C0E</color>
-    <color name="surface_2">#FF161616</color>
-    <color name="accent">#FFFFFFFF</color>
     <color name="accent_orange">#FFFF5500</color>
-    <color name="accent_amber">#FFF59E0B</color>
-    <color name="text_primary">#FFFFFFFF</color>
-    <color name="text_secondary">#FF888888</color>
-    <color name="text_muted">#FF444444</color>
-    <color name="border_subtle">#FF26262A</color>
-    <color name="border_strong">#FF3F3F46</color>
-    <color name="fill">#FF18181B</color>
-    <color name="sheet">#FF0E0E10</color>
-    <color name="scrim">#C7000000</color>
-    <color name="well">#FF09090B</color>
-    <color name="danger">#FFDC2626</color>
-    <color name="warn">#FFF59E0B</color>
 </resources>

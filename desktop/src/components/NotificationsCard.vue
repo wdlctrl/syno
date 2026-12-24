@@ -84,7 +84,7 @@ async function dismissAll() {
     </h2>
     <template v-if="message">
       <p class="soft message">{{ message }}</p>
-      <button v-if="feature?.available && !feature.enabled" class="link" @click="emit('toggle', 'Notifications', true)">ligar</button>
+      <button v-if="feature?.available && !feature.enabled" class="link now" @click="emit('toggle', 'Notifications', true)">ligar</button>
     </template>
     <p v-else-if="!items.length" class="empty-list">nenhuma por enquanto</p>
     <ul v-else :class="{ dim: !online }">
@@ -117,21 +117,21 @@ async function dismissAll() {
 .split { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .split .link { min-height: 32px; margin: -8px 0; }
 .message { margin-top: 10px; }
-.empty-list { margin-top: 10px; font-size: 20px; font-weight: 300; letter-spacing: -0.02em; color: var(--muted); }
+.empty-list { margin-top: 10px; font-size: 20px; font-weight: 300; letter-spacing: -0.02em; color: var(--label); }
 ul { list-style: none; margin-top: 4px; }
-li { display: flex; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--fill); }
+li { display: flex; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--raised); }
 li:last-child { border-bottom: 0; padding-bottom: 0; }
 img, .no-icon { flex: none; width: 36px; height: 36px; border-radius: 10px; }
-.no-icon { background: var(--fill); }
+.no-icon { background: var(--raised); }
 .body { flex: 1; min-width: 0; }
 .title { margin-top: 2px; font-weight: 500; overflow-wrap: anywhere; }
 .text { margin-top: 2px; color: var(--secondary); white-space: pre-line; overflow-wrap: anywhere; user-select: text; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
 .actions { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 2px 0 -10px; }
 .actions .link { padding: 0; }
 form { display: flex; gap: 8px; margin-top: 10px; }
-form input { flex: 1; min-width: 0; min-height: 44px; padding: 0 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--field); color: var(--fg); }
-form input::placeholder { color: var(--soft-text); }
-.dismiss { flex: none; width: 36px; height: 36px; margin: -4px -8px 0 0; display: grid; place-items: center; border-radius: 10px; color: var(--soft-text); }
-.dismiss:hover { background: var(--fill); color: var(--fg); }
+form input { flex: 1; min-width: 0; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--fg); }
+form input::placeholder { color: var(--label); }
+.dismiss { flex: none; width: 36px; height: 36px; margin: -4px -8px 0 0; display: grid; place-items: center; border-radius: 10px; color: var(--label); }
+.dismiss:hover { background: var(--raised); color: var(--fg); }
 .dismiss svg { width: 18px; height: 18px; }
 </style>

@@ -33,9 +33,9 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.thumb { position: relative; flex: none; width: calc(100% + 32px); height: 112px; margin: -16px -16px 8px; display: grid; place-items: center; background: var(--fill); color: var(--soft-text); }
+.thumb { position: relative; flex: none; width: calc(100% + 32px); height: 112px; margin: -16px -16px 8px; display: grid; place-items: center; background: var(--raised); color: var(--label); }
 img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 svg { width: 28px; height: 28px; stroke-width: 1.2; }
-.check { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #000; }
+.check { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); }
 .check svg { width: 18px; height: 18px; stroke-width: 2; }
 </style>

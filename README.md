@@ -128,7 +128,8 @@ Gradle cross-compiles the core and generates the UniFFI bindings on every build.
 - One QUIC stream per file, so messages keep flowing during a transfer
 - Written to a `.part` file first; existing files are never overwritten and names from the network are sanitised
 - If the connection drops, both sides wait up to 5 minutes and continue where they stopped. Closing the app on the sending side ends the transfer
-- Received files go to `Downloads/syno`. On Android 8 and 9 they stay in the app's own external folder
+- Received files go to `Downloads/syno`. On Android 8 and 9 this needs the storage permission:
+  without it they wait in the app's own external folder and move once it is granted
 
 #### Core Pairing (`core/syno-core/src/pairing.rs`)
 - 6-digit code and QR ticket over SPAKE2

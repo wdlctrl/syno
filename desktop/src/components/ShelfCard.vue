@@ -38,7 +38,7 @@ async function run(command: string, done: string, args: Record<string, unknown> 
     <h2 class="mono soft">prateleira</h2>
     <template v-if="message">
       <p class="soft message">{{ message }}</p>
-      <button v-if="capability?.available" class="link" @click="emit('toggle', 'Shelf', true)">ligar</button>
+      <button v-if="capability?.available" class="link now" @click="emit('toggle', 'Shelf', true)">ligar</button>
     </template>
     <template v-else>
       <div class="put">
@@ -66,14 +66,13 @@ async function run(command: string, done: string, args: Record<string, unknown> 
 .card { padding: 16px 20px; border-radius: 16px; background: var(--surface); }
 ul { list-style: none; margin-top: 6px; }
 li { padding: 10px 0 0; }
-li + li { border-top: 1px solid var(--fill); }
+li + li { border-top: 1px solid var(--raised); }
 .what { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 li div { display: flex; gap: 12px; margin-left: -4px; }
-.link:disabled { color: var(--soft-text); }
-.remove { margin-left: auto; color: var(--soft-text); }
+.remove { margin-left: auto; color: var(--label); }
 .message { margin-top: 10px; }
-.none { margin: 14px 0; font-size: 20px; font-weight: 300; letter-spacing: -0.02em; color: var(--muted); }
+.none { margin: 14px 0; font-size: 20px; font-weight: 300; letter-spacing: -0.02em; color: var(--label); }
 .put { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
-.put button { min-height: 44px; padding: 6px 10px; border-radius: 12px; background: var(--fill); font: 12px var(--font-mono); }
-.put button:disabled { color: var(--soft-text); }
+.put button { min-height: 44px; padding: 6px 10px; border-radius: 12px; background: var(--raised); font: 12px var(--font-mono); }
+.put button:disabled { color: var(--label); }
 </style>

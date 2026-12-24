@@ -61,7 +61,7 @@ onUnmounted(() => {
   <section class="drawer" role="dialog" aria-modal="true" aria-label="Parear dispositivo" @keydown.esc="emit('close')">
     <header>
       <h2>parear</h2>
-      <button class="link" @click="emit('close')">[fechar]</button>
+      <button class="link" @click="emit('close')">fechar</button>
     </header>
     <div class="body">
       <div v-if="offer" class="qr" v-html="offer.qr_svg"></div>
@@ -81,17 +81,17 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.scrim { position: fixed; inset: 0; background: #000000c7; z-index: 10; }
+.scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 10; }
 .drawer {
   position: fixed; left: 50%; bottom: 0; z-index: 11; width: min(680px, 100%); max-height: 100%; overflow-y: auto;
   transform: translateX(-50%); padding: 20px 28px 32px;
-  background: var(--sheet); border: 1px solid var(--sheet-border); border-bottom: 0; border-radius: 24px 24px 0 0;
+  background: var(--surface); border: 1px solid var(--line); border-bottom: 0; border-radius: 24px 24px 0 0;
 }
 header { display: flex; align-items: center; justify-content: space-between; }
 h2 { font-size: 44px; font-weight: 200; letter-spacing: -0.04em; line-height: 1.2; }
 .body { display: flex; flex-wrap: wrap; gap: 28px; margin-top: 16px; }
-.qr { width: 208px; height: 208px; padding: 8px; border-radius: 12px; background: #fff; }
-.qr.empty { background: var(--fill); }
+.qr { width: 208px; height: 208px; padding: 8px; border-radius: 12px; background: var(--qr); }
+.qr.empty { background: var(--raised); }
 /* Desfaz o traço dos ícones, que borraria o QR. */
 .qr :deep(svg) { width: 100%; height: 100%; stroke: none; }
 form { flex: 1 1 280px; display: flex; flex-direction: column; gap: 10px; color: var(--secondary); }
@@ -99,6 +99,6 @@ form { flex: 1 1 280px; display: flex; flex-direction: column; gap: 10px; color:
 .entry { display: flex; gap: 8px; }
 .entry input {
   flex: 1; min-width: 0; height: 44px; padding: 0 14px; font-size: 16px; letter-spacing: 0.2em; color: var(--fg);
-  background: var(--well); border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
 }
 </style>

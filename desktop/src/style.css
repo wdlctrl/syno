@@ -1,29 +1,13 @@
 @import "tailwindcss";
+@import "./merum.css";
 
-/* Paleta do Akoue (compose/theme/Theme.kt). */
 :root {
-  --font-sans: 'Inter', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
-  --bg: #000;
-  --surface: #0c0c0e;
-  --sheet: #0e0e10;
-  --sheet-border: #26262a;
-  --field: #0d0d0f;
-  --well: #09090b;
-  --fill: #18181b;
-  --border: #27272a;
-  --border-strong: #3f3f46;
-  --faint: #52525b;
-  --muted: #71717a;
-  /* Entre muted e secondary: texto pequeno que ainda precisa ser legível. */
-  --soft-text: #8a8a93;
-  --secondary: #a1a1aa;
-  --text: #f4f4f5;
-  --fg: #fff;
-  --accent: #ff5500;
-  --accent-text: #ff7733;
-  --danger-text: #f87171;
+  color-scheme: dark;
+  --scrim: rgb(0 0 0 / 0.78);
+  /* A câmera precisa do fundo branco nos dois temas. */
+  --qr: #fff;
 }
+[data-theme='claro'] { color-scheme: light; --scrim: rgb(0 0 0 / 0.4); }
 
 @layer base {
   * { user-select: none; }
@@ -40,17 +24,24 @@
 @layer components {
   .mono { font-family: var(--font-mono); font-size: 12px; }
   .soft { color: var(--secondary); }
-  .faint { color: var(--soft-text); }
+  .faint { color: var(--label); }
   .on { color: var(--accent-text); }
-  .danger { color: var(--danger-text) !important; }
+  .danger { color: var(--danger) !important; }
 
-  .link { min-height: 44px; padding: 0 4px; font: 12px var(--font-mono); color: var(--accent-text); }
-  .primary { min-height: 44px; padding: 0 18px; border-radius: 12px; background: var(--fg); color: #000; font: 500 13px var(--font-mono); letter-spacing: 0; }
-  .primary:disabled { opacity: 0.4; }
+  .link { min-height: var(--touch); padding: 0 var(--space-1); border-radius: var(--radius-command); font: 11px/16px var(--font-mono); letter-spacing: 0.4px; color: var(--secondary); white-space: nowrap; }
+  .link:not(:disabled):hover { color: var(--text); }
+  .link:disabled { color: var(--faint); }
+  /* O comando que importa agora: no máximo um por seção. */
+  .link.now { color: var(--accent-text); }
+  /* O segundo valor tira os colchetes de quem ouve a tela. */
+  .link::before { content: '['; content: '[' / ''; }
+  .link::after { content: ']'; content: ']' / ''; }
+  .primary { min-height: 44px; padding: 0 18px; border-radius: 12px; background: var(--fg); color: var(--bg); font: 500 13px var(--font-mono); letter-spacing: 0; }
+  .primary:disabled { background: var(--raised); color: var(--faint); }
 
   .row { width: 100%; min-height: 46px; padding: 4px 12px; border-radius: 12px; display: flex; align-items: center; justify-content: space-between; gap: 14px; text-align: left; }
   .row:not(:disabled):hover { background: var(--surface); }
-  .row .mono { flex: none; color: var(--soft-text); }
+  .row .mono { flex: none; color: var(--label); }
   .row:disabled { color: var(--secondary); }
   .row.on { font-weight: 500; }
   .row.on .mono { color: var(--accent-text); }

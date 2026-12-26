@@ -139,6 +139,11 @@ pub async fn list_files(state: State<'_, AppState>, device_id: Uuid, path: Strin
     state.core.list_files(device_id, &path).await.map_err(explain)
 }
 
+#[tauri::command]
+pub async fn create_folder(state: State<'_, AppState>, device_id: Uuid, path: String, name: String) -> Result<(), String> {
+    state.core.create_folder(device_id, &path, &name).await.map_err(explain)
+}
+
 /// `data:` pronto para a interface; vazio se o arquivo não tiver miniatura.
 #[tauri::command]
 pub async fn file_thumbnail(state: State<'_, AppState>, device_id: Uuid, path: String) -> Result<Option<String>, String> {

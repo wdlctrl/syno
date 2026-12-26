@@ -38,6 +38,8 @@ import java.io.File
 import java.io.IOException
 
 data class SynoState(
+    /** Antes disso, a lista vazia não quer dizer que nada foi pareado. */
+    val loaded: Boolean = false,
     val devices: List<Device> = emptyList(),
     val selectedId: String? = null,
     val features: List<Feature> = emptyList(),
@@ -168,7 +170,7 @@ class SynoRepository(private val app: Context) : EventListener {
         val selectedId = _state.value.selectedId?.takeIf { id -> devices.any { it.id == id } } ?: devices.firstOrNull()?.id
         val features = selectedId?.let { node().features(it) }.orEmpty()
         val shelf = node().shelf()
-        _state.update { it.copy(devices = devices, selectedId = selectedId, features = features, shelf = shelf) }
+        _state.update { it.copy(loaded = true, devices = devices, selectedId = selectedId, features = features, shelf = shelf) }
     }
 
     fun select(id: String) = launch {

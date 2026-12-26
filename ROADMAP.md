@@ -55,6 +55,7 @@ Preenche os espaços "em breve" da tela inicial. Notificações e mídia usam a 
 ## Etapa 3 — Arquivos e clipboard completos
 
 - [x] **M** Aba "arquivos": navegar pelas pastas do telefone, baixar e enviar
+- [x] **P** Criar pastas no telefone pelo PC
 - [x] **P** Aba "apps": ver os apps instalados (abrir pelo PC fica na etapa 5)
 - [x] **P** Imagens copiadas
 - [ ] **M** Histórico do clipboard, criptografado e sem senhas

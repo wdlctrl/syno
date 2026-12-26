@@ -44,7 +44,21 @@ pub(crate) fn list(root: Option<&Path>, path: &str) -> Result<FileListing> {
     entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
     let truncated = entries.len() > MAX_ENTRIES;
     entries.truncate(MAX_ENTRIES);
-    Ok(FileListing { entries, truncated, thumbnails: cfg!(target_os = "android") })
+    Ok(FileListing { entries, truncated, thumbnails: cfg!(target_os = "android"), can_create: true })
+}
+
+/// Cria uma pasta dentro de `path`. Nunca mexe no que já existe.
+pub(crate) fn create_folder(root: Option<&Path>, path: &str, name: &str) -> Result<()> {
+    let mut parts = Path::new(name).components();
+    let plain = matches!((parts.next(), parts.next()), (Some(Component::Normal(only)), None) if only == name);
+    // Os sinais são os que o armazenamento do Android e cartões FAT recusam.
+    if !plain || name.trim() != name || name.len() > 255 || name.contains(|c: char| c.is_control() || r#""*:<>?|\/"#.contains(c)) {
+        return Err(FileAccessError::BadName);
+    }
+    std::fs::create_dir(resolve(root, path)?.join(name)).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => FileAccessError::Exists,
+        _ => explain(e),
+    })
 }
 
 /// Caminho real de um arquivo comum.
@@ -97,6 +111,25 @@ mod tests {
         assert_eq!(open(root, "fotos").unwrap_err(), FileAccessError::NotFound);
         assert_eq!(list(root, "nada").unwrap_err(), FileAccessError::NotFound);
         assert_eq!(list(None, "").unwrap_err(), FileAccessError::NoAccess);
+    }
+
+    #[test]
+    fn new_folders_stay_inside_and_replace_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("arquivo"), "x").unwrap();
+        let root = Some(dir.path());
+        assert_eq!(create_folder(root, "", "Viagem de março"), Ok(()));
+        assert_eq!(create_folder(root, "Viagem de março", "dia 1"), Ok(()));
+        assert!(dir.path().join("Viagem de março/dia 1").is_dir());
+        for name in ["Viagem de março", "arquivo"] {
+            assert_eq!(create_folder(root, "", name), Err(FileAccessError::Exists), "{name}");
+        }
+        for name in ["", ".", "..", "a/b", "a/", "/a", r"a\b", "a:b", " a", "a ", "a\nb"] {
+            assert_eq!(create_folder(root, "", name), Err(FileAccessError::BadName), "{name}");
+        }
+        assert_eq!(create_folder(root, "..", "a"), Err(FileAccessError::Denied));
+        assert_eq!(create_folder(root, "nada", "a"), Err(FileAccessError::NotFound));
+        assert_eq!(create_folder(None, "", "a"), Err(FileAccessError::NoAccess));
     }
 
     #[test]

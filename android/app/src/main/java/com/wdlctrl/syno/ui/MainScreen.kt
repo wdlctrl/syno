@@ -79,7 +79,7 @@ import kotlinx.coroutines.launch
 /** Recursos que dependem do acesso às notificações. */
 val NEEDS_NOTIFICATION_ACCESS = setOf("Notifications", "MediaControls")
 
-private val TABS = listOf("dispositivos", "recursos", "prateleira", "ajustes")
+private val TABS = listOf("início", "recursos", "prateleira", "ajustes")
 
 @Composable
 fun MainScreen(
@@ -124,24 +124,19 @@ fun MainScreen(
     val sides = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
     Box(Modifier.fillMaxSize().background(SynoColors.bg).windowInsetsPadding(sides)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(
-                Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Dot(state.devices.any { it.connected })
-                Text(plural(state.devices.size, "dispositivo pareado", "dispositivos pareados"), style = mono())
-            }
-            SynoInput(
-                query, { query = it }, "filtrar dispositivos, recursos...",
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            )
             Panorama(pager.targetPage, openTab)
             HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = SynoColors.line)
+            // No início não há lista para filtrar.
+            AnimatedVisibility(pager.targetPage != 0) {
+                SynoInput(
+                    query, { query = it }, "filtrar",
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp),
+                )
+            }
 
             HorizontalPager(pager, Modifier.weight(1f)) { page ->
                 when (page) {
-                    0 -> Devices(state, query, onSelect, onRemove, onOpenPairing)
+                    0 -> Home(state, onSelect, onRemove, onOpenPairing, onSendClipboard, onSendFiles, { openTab(2) }, { openTab(TABS.lastIndex) })
                     1 -> Features(state, query) { key, enabled ->
                         onToggle(key, enabled)
                         // Quem volta da tela do Android encontra a explicação em ajustes.
@@ -153,7 +148,8 @@ fun MainScreen(
                 }
             }
             state.transfers.forEach { TransferRow(it) { onCancelTransfer(it.id) } }
-            BottomBar(state.selected, onOpenPairing, onSendFiles, onSendClipboard)
+            // O início já tem os mesmos botões, maiores.
+            AnimatedVisibility(pager.targetPage != 0) { BottomBar(state.selected, onSendFiles, onSendClipboard) }
         }
 
         PairingSheet(state.pairing, onClosePairing, onPair, onScanQr)
@@ -198,54 +194,6 @@ private fun Panorama(selected: Int, onSelect: (Int) -> Unit) {
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun Devices(state: SynoState, query: String, onSelect: (String) -> Unit, onRemove: (String) -> Unit, onPair: () -> Unit) {
-    if (state.devices.isEmpty()) {
-        Column(
-            Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text("nenhum dispositivo pareado", style = mono(13))
-            SynoButton("parear novo dispositivo", onPair)
-        }
-        return
-    }
-    LazyColumn(Modifier.fillMaxSize()) {
-        items(state.devices.filter { it.name.contains(query, ignoreCase = true) }, key = { it.id }) { device ->
-            DeviceRow(device, device.id == state.selectedId, { onSelect(device.id) }, { onRemove(device.id) })
-            HorizontalDivider(color = SynoColors.raised)
-        }
-    }
-}
-
-@Composable
-private fun DeviceRow(device: Device, selected: Boolean, onClick: () -> Unit, onRemove: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    device.name,
-                    style = sans(16, if (selected) SynoColors.accentText else SynoColors.text, if (selected) FontWeight.Medium else FontWeight.Normal),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                )
-                Text(device.platform, style = mono())
-            }
-            Row {
-                Text(
-                    if (device.connected) "conectado" else "fora de alcance",
-                    style = mono(color = if (device.connected) SynoColors.accentText else SynoColors.label),
-                )
-                Text(" • ${device.osVersion} • ${device.appVersion}", style = mono(), maxLines = 1)
-            }
-        }
-        SynoIconButton(R.drawable.ic_trash, "Desfazer pareamento com ${device.name}", onRemove)
     }
 }
 
@@ -389,7 +337,7 @@ private fun TransferRow(transfer: Transfer, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun BottomBar(selected: Device?, onPair: () -> Unit, onSendFiles: () -> Unit, onSend: () -> Unit) {
+private fun BottomBar(selected: Device?, onSendFiles: () -> Unit, onSend: () -> Unit) {
     val connected = selected?.connected == true
     Row(
         Modifier.fillMaxWidth().background(SynoColors.surface).navigationBarsPadding().padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
@@ -401,7 +349,6 @@ private fun BottomBar(selected: Device?, onPair: () -> Unit, onSendFiles: () -> 
             if (connected) "conectado a ${selected.name}" else "desconectado",
             style = mono(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
-        SynoIconButton(R.drawable.ic_add, "Parear novo dispositivo", onPair)
         SynoIconButton(R.drawable.ic_file, "Enviar arquivos", onSendFiles)
         SynoIconButton(R.drawable.ic_clipboard, "Enviar clipboard", onSend)
     }
@@ -474,5 +421,3 @@ private fun Toast(notice: Notice) {
         Text(notice.text, style = mono(12, if (notice.isError) SynoColors.danger else SynoColors.text))
     }
 }
-
-private fun plural(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"

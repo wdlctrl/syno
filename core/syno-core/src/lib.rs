@@ -437,6 +437,23 @@ impl SynoCore {
         tokio::time::timeout(ANSWER_TIMEOUT, answer).await.unwrap_or(Err(SynoError::NotConnected))
     }
 
+    /// Cria uma pasta no outro dispositivo, se ele avisou em `FileListing::can_create` que sabe.
+    pub async fn create_folder(&self, device_id: Uuid, path: &str, name: &str) -> Result<()> {
+        self.connect_device(device_id).await?;
+        let mut events = self.subscribe();
+        let id = Uuid::new_v4();
+        self.send_message(device_id, Message::FolderCreateRequest { id, path: path.into(), name: name.into() }).await?;
+        let answer = async {
+            loop {
+                match next_answer(&mut events, device_id, Capability::FileManager).await? {
+                    Message::FolderCreateResponse { id: answered, result } if answered == id => return Ok(result?),
+                    _ => {}
+                }
+            }
+        };
+        tokio::time::timeout(ANSWER_TIMEOUT, answer).await.unwrap_or(Err(SynoError::NotConnected))
+    }
+
     /// Miniatura de uma foto ou vídeo do outro dispositivo, se ela existir.
     pub async fn thumbnail(&self, device_id: Uuid, path: &str) -> Result<Option<Vec<u8>>> {
         let mut events = self.subscribe();

@@ -139,6 +139,7 @@ async fn main() {
             sync_folder,
             get_clipboard_history,
             list_files,
+            create_folder,
             list_apps,
             file_thumbnail,
             download_files,

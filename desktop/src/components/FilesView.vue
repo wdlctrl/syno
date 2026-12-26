@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import CycleButton from './CycleButton.vue';
 import FileThumb from './FileThumb.vue';
@@ -19,8 +19,14 @@ const entries = ref<FileEntry[]>([]);
 const truncated = ref(false);
 /** O telefone sabe fazer miniaturas; versões antigas, não. */
 const thumbnails = ref(false);
+/** Idem, para criar pastas. */
+const canCreate = ref(false);
+/** Nome em edição; nulo quando não está criando. */
+const newFolder = ref<string | null>(null);
+const nameInput = ref<HTMLInputElement | null>(null);
 const loading = ref(false);
 const error = ref('');
+const creating = ref(false);
 const busy = ref<'download' | 'upload' | null>(null);
 const selected = ref(new Set<string>());
 const orders = { name: 'nome', recent: 'recentes' };
@@ -68,11 +74,12 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const listing = await invoke<{ entries: FileEntry[]; truncated: boolean; thumbnails: boolean }>('list_files', { deviceId: props.device.id, path: path.value });
+    const listing = await invoke<{ entries: FileEntry[]; truncated: boolean; thumbnails: boolean; can_create: boolean }>('list_files', { deviceId: props.device.id, path: path.value });
     if (current !== request) return;
     entries.value = listing.entries;
     truncated.value = listing.truncated;
     thumbnails.value = listing.thumbnails;
+    canCreate.value = listing.can_create;
     const there = new Set(listing.entries.map((e) => e.name));
     selected.value = new Set([...selected.value].filter((name) => there.has(name)));
   } catch (e) {
@@ -104,6 +111,28 @@ async function download() {
     emit('notify', String(e), true);
   }
   busy.value = null;
+}
+
+async function startFolder() {
+  newFolder.value = '';
+  await nextTick();
+  nameInput.value?.focus();
+}
+
+async function createFolder() {
+  const name = newFolder.value?.trim();
+  if (!name || creating.value) return;
+  creating.value = true;
+  try {
+    await invoke('create_folder', { deviceId: props.device.id, path: path.value, name });
+    newFolder.value = null;
+    emit('notify', `Pasta ${name} criada`);
+    await load();
+  } catch (e) {
+    // O nome fica, para corrigir.
+    emit('notify', String(e), true);
+  }
+  creating.value = false;
 }
 
 /** O PC pergunta onde guardar. */
@@ -151,6 +180,7 @@ watch([path, () => props.device.id], () => {
   entries.value = [];
   selected.value = new Set();
   shown.value = PAGE;
+  newFolder.value = null;
   emit('navigated');
   load();
 });
@@ -174,6 +204,7 @@ onUnmounted(() => { request++; });
           </template>
         </nav>
         <div class="tools">
+          <button v-if="canCreate && !error && newFolder === null" class="link" @click="startFolder">nova pasta</button>
           <button v-if="path && !error && !current" class="link" title="Trazer para uma pasta do PC e manter igual" @click="synchronize">sincronizar esta pasta</button>
           <button v-if="hiddenCount" class="link" :aria-pressed="hidden" @click="hidden = !hidden">{{ hidden ? 'esconder ocultos' : `mostrar ocultos, ${hiddenCount}` }}</button>
           <CycleButton v-model="view" label="ver" :options="views" />
@@ -182,6 +213,11 @@ onUnmounted(() => { request++; });
         </div>
       </div>
 
+      <form v-if="newFolder !== null" class="new-folder" @submit.prevent="createFolder" @keydown.esc="newFolder = null">
+        <input ref="nameInput" v-model="newFolder" maxlength="120" placeholder="nome da pasta" aria-label="Nome da nova pasta" />
+        <button class="link" type="submit" :disabled="!newFolder.trim() || creating">{{ creating ? 'criando…' : 'criar' }}</button>
+        <button class="link" type="button" @click="newFolder = null">cancelar</button>
+      </form>
       <SyncStatus v-if="current" :key="current.id" :folder="current" :online="online" :now="now" @notify="(m, e) => emit('notify', m, e)" />
 
       <div v-if="error" class="notice">
@@ -230,6 +266,8 @@ onUnmounted(() => { request++; });
 .bar nav button:hover, .bar nav .current { color: var(--fg); }
 .bar nav button:first-child { margin-left: -6px; }
 .tools { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.new-folder { display: flex; align-items: center; gap: 16px; padding: 4px 0 8px; }
+.new-folder input { flex: 0 1 320px; min-width: 0; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--fg); font: 13px var(--font-mono); }
 .list { margin: 0 -12px; }
 .entry svg { flex: none; width: 20px; height: 20px; color: var(--secondary); }
 .entry.on { background: var(--surface); }

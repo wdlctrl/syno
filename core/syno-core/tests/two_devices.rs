@@ -681,7 +681,14 @@ async fn phone_folders_are_browsed_downloaded_and_filled() {
     }
     assert!(received(&dphone).is_empty());
 
+    assert!(dcim.can_create);
+    pc.create_folder(phone_id, "DCIM", "Viagem").await.unwrap();
+    assert!(storage.path().join("DCIM/Viagem").is_dir());
+    let e = pc.create_folder(phone_id, "DCIM", "Viagem").await.unwrap_err();
+    assert!(matches!(e, SynoError::FileAccess(FileAccessError::Exists)), "{e}");
+
     // O telefone não vê o PC nem manda o que não foi pedido.
+    assert!(matches!(phone.create_folder(pc_id, "", "a").await, Err(SynoError::FileAccess(FileAccessError::NoAccess))));
     assert!(matches!(phone.list_files(pc_id, "").await, Err(SynoError::FileAccess(FileAccessError::NoAccess))));
     let e = phone.send_file(pc_id, "a", file_with(&dphone, "a", b"x")).await.unwrap_err();
     assert!(matches!(e, SynoError::PermissionDenied(_)), "{e}");

@@ -264,6 +264,9 @@ pub enum Message {
         quiet: bool,
     },
     FileDownloadFailed { id: Uuid, error: FileAccessError },
+    /// Só para quem avisou em `FileListing::can_create`: versões antigas não conhecem.
+    FolderCreateRequest { id: Uuid, path: String, name: String },
+    FolderCreateResponse { id: Uuid, result: Result<(), FileAccessError> },
     /// Só para quem avisou em `FileListing::thumbnails`: versões antigas não conhecem.
     FileThumbnailRequest { id: Uuid, path: String },
     /// JPEG pequeno; vazio se o arquivo não tiver miniatura.
@@ -434,6 +437,9 @@ pub struct FileListing {
     /// Quem mandou sabe responder a `FileThumbnailRequest`.
     #[serde(default)]
     pub thumbnails: bool,
+    /// Quem mandou sabe responder a `FolderCreateRequest`.
+    #[serde(default)]
+    pub can_create: bool,
 }
 
 /// O texto já serve para mostrar ao usuário do outro lado.
@@ -444,6 +450,9 @@ pub enum FileAccessError {
     NotFound,
     Denied,
     Failed,
+    // Estes só saem em resposta a `FolderCreateRequest`: versões antigas não conhecem.
+    Exists,
+    BadName,
 }
 
 impl std::error::Error for FileAccessError {}
@@ -455,6 +464,8 @@ impl std::fmt::Display for FileAccessError {
             Self::NotFound => "não existe mais no telefone",
             Self::Denied => "o telefone não deixa abrir isso",
             Self::Failed => "o telefone não conseguiu ler",
+            Self::Exists => "já existe algo com esse nome aqui",
+            Self::BadName => "esse nome não serve para uma pasta",
         })
     }
 }

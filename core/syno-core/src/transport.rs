@@ -547,6 +547,10 @@ impl TransportManager {
                             tokio::spawn(self.clone().answer_list(session.clone(), id, path));
                             return Ok(());
                         }
+                        Message::FolderCreateRequest { id, path, name } => {
+                            tokio::spawn(self.clone().answer_create(session.clone(), id, path, name));
+                            return Ok(());
+                        }
                         Message::ShelfState { items, removed, answer } => {
                             tokio::spawn(self.clone().receive_shelf(device_id, items, removed, answer));
                             return Ok(());
@@ -578,6 +582,13 @@ impl TransportManager {
         let result = tokio::task::spawn_blocking(move || browse::list(root.as_deref(), &path)).await
             .unwrap_or(Err(FileAccessError::Failed));
         let _ = session.send(Message::FileListResponse { id, result }).await;
+    }
+
+    async fn answer_create(self: Arc<Self>, session: Arc<Session>, id: Uuid, path: String, name: String) {
+        let root = self.files.shared_root();
+        let result = tokio::task::spawn_blocking(move || browse::create_folder(root.as_deref(), &path, &name)).await
+            .unwrap_or(Err(FileAccessError::Failed));
+        let _ = session.send(Message::FolderCreateResponse { id, result }).await;
     }
 
     /// Sem `async fn`: enviar pode reconectar, o que volta a chamar `handle_message`.
@@ -651,6 +662,8 @@ pub(crate) fn required_capability(message: &Message) -> Option<Capability> {
         Message::FileListRequest { .. }
         | Message::FileListResponse { .. }
         | Message::FileDownloadRequest { .. }
+        | Message::FolderCreateRequest { .. }
+        | Message::FolderCreateResponse { .. }
         | Message::FileThumbnailRequest { .. }
         | Message::FileThumbnailResponse { .. }
         | Message::FileDownloadFailed { .. } => Some(Capability::FileManager),

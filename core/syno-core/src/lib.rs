@@ -11,6 +11,7 @@ pub mod trust;
 pub mod session;
 pub mod capability;
 mod browse;
+mod folders;
 mod shelf;
 pub mod storage;
 mod timeline;
@@ -25,6 +26,7 @@ pub use trust::*;
 pub use session::*;
 pub use capability::*;
 pub use storage::*;
+pub use folders::SyncedFolder;
 pub use shelf::ShelfEntry;
 pub use timeline::{Activity, TimelineEntry};
 pub use transport::*;
@@ -67,6 +69,8 @@ pub enum SynoError {
     FileAccess(#[from] FileAccessError),
     #[error("{0}")]
     Shelf(String),
+    #[error("{0}")]
+    Folder(String),
     #[error("Not paired")]
     NotPaired,
     #[error("Not connected")]
@@ -196,6 +200,8 @@ pub enum CoreEvent {
     Transfer(Transfer),
     /// Um item entrou, saiu ou terminou de chegar.
     ShelfChanged,
+    /// Uma pasta sincronizada entrou, saiu, avançou ou terminou.
+    FoldersChanged,
 }
 
 pub struct SynoCore {
@@ -209,6 +215,7 @@ pub struct SynoCore {
     transport: Arc<TransportManager>,
     files: Arc<files::FileTransfers>,
     shelf: Arc<shelf::Shelf>,
+    folders: folders::Folders,
     events: broadcast::Sender<CoreEvent>,
 }
 
@@ -220,6 +227,7 @@ impl SynoCore {
         let capability_matrix = Arc::new(CapabilityMatrix::new());
         let feature_manager = Arc::new(FeatureManager::new(storage.clone(), capability_matrix.clone(), trust_store.clone()).await?);
         let timeline = timeline::Timeline::new(storage.clone()).await?;
+        let folders = folders::Folders::new(storage.clone());
         let shelf = Arc::new(shelf::Shelf::new(storage, std::path::Path::new(&config.data_dir).join("prateleira")).await?);
         let (events, _) = broadcast::channel(256);
         let session_manager = Arc::new(SessionManager::new(events.clone()));
@@ -254,6 +262,7 @@ impl SynoCore {
             transport,
             files,
             shelf,
+            folders,
             events,
         });
 
@@ -336,6 +345,7 @@ impl SynoCore {
         self.trust_store.remove_device(device_id).await.map_err(SynoError::from)?;
         self.feature_manager.clear_device(device_id).await?;
         self.files.cancel_device(device_id);
+        self.folders.forget_device(device_id).await?;
         self.timeline.lock().await.forget(device_id).await?;
         self.session_manager.close_session(device_id, CLOSE_NOT_PAIRED, "not paired").await;
         Ok(())
@@ -508,11 +518,14 @@ impl SynoCore {
 
     /// Pede um arquivo e só retorna quando ele estiver na pasta dos recebidos.
     pub async fn download_file(&self, device_id: Uuid, path: &str) -> Result<std::path::PathBuf> {
+        let id = Uuid::new_v4();
+        self.fetch_file(device_id, id, path.into(), false, self.files.expect(device_id, id)).await
+    }
+
+    async fn fetch_file(&self, device_id: Uuid, id: Uuid, path: String, quiet: bool, mut expected: files::Expected<'_>) -> Result<std::path::PathBuf> {
         self.connect_device(device_id).await?;
         let mut events = self.subscribe();
-        let id = Uuid::new_v4();
-        let mut expected = self.files.expect(device_id, id);
-        self.send_message(device_id, Message::FileDownloadRequest { id, path: path.into() }).await?;
+        self.send_message(device_id, Message::FileDownloadRequest { id, path, quiet }).await?;
         let start = async {
             loop {
                 tokio::select! {

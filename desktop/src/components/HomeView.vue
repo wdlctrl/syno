@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import MediaPlayer from './MediaPlayer.vue';
 import NotificationsCard from './NotificationsCard.vue';
+import PeripheralsCard from './PeripheralsCard.vue';
 import ShelfCard from './ShelfCard.vue';
 import TimelineCard from './TimelineCard.vue';
 import {
@@ -187,6 +188,7 @@ const controlsMessage = computed(() => {
         <p v-if="controlsMessage" class="soft controls-message">{{ controlsMessage }}</p>
         <button v-if="controlling?.available && !controlling.enabled" class="link now" @click="emit('toggle', 'PhoneControls', true)">ligar</button>
       </section>
+      <PeripheralsCard v-if="battery?.enabled && !refused.includes('Battery')" :status="status" :online="online" />
       <ShelfCard :items="shelf" :capability="capabilities.Shelf" :now="now" @toggle="(key, enabled) => emit('toggle', key, enabled)" @notify="(message, error) => emit('notify', message, error)" />
       <TimelineCard class="grow" :entries="timeline" :name-of="nameOf" :now="now" @clear="emit('clearTimeline')" />
     </div>

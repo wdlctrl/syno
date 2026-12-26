@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use tauri::{State, AppHandle, Manager};
-use syno_core::{Activity, SynoCore, SynoError, TimelineEntry};
+use syno_core::{Activity, SyncedFolder, SynoCore, SynoError, TimelineEntry};
 use syno_protocol::{DeviceInfo, ShelfContent, Capability, MediaCommand, PhoneControl, Message, ClipboardItem, FileListing, Conversation, MessageAttachment};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -459,4 +459,36 @@ pub async fn save_from_shelf(state: State<'_, AppState>, id: Uuid) -> Result<(),
 #[tauri::command]
 pub async fn unshelve(state: State<'_, AppState>, id: Uuid) -> Result<(), String> {
     state.core.unshelve(id).await.map_err(explain)
+}
+
+/// As mudanças saem em `synced-folders`.
+#[tauri::command]
+pub async fn get_synced_folders(state: State<'_, AppState>) -> Result<Vec<SyncedFolder>, String> {
+    state.core.synced_folders().await.map_err(explain)
+}
+
+/// Pergunta em que pasta do PC guardar e já começa. Devolve `false` se nada foi escolhido.
+#[tauri::command]
+pub async fn add_synced_folder(app: AppHandle, state: State<'_, AppState>, device_id: Uuid, path: String) -> Result<bool, String> {
+    let (chosen, choice) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_title(format!("Onde guardar {path}")).pick_folder(move |folder| {
+        let _ = chosen.send(folder);
+    });
+    let Some(local) = choice.await.ok().flatten() else { return Ok(false) };
+    let local = local.into_path().map_err(|e| e.to_string())?;
+    let folder = state.core.add_synced_folder(device_id, &path, &local).await.map_err(explain)?;
+    let core = state.core.clone();
+    // O resultado aparece na própria pasta.
+    tauri::async_runtime::spawn(async move { core.sync_folder(folder.id).await });
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn remove_synced_folder(state: State<'_, AppState>, id: Uuid) -> Result<(), String> {
+    state.core.remove_synced_folder(id).await.map_err(explain)
+}
+
+#[tauri::command]
+pub async fn sync_folder(state: State<'_, AppState>, id: Uuid) -> Result<(), String> {
+    state.core.sync_folder(id).await.map_err(explain)
 }

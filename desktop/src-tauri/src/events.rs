@@ -6,6 +6,7 @@ use tokio::sync::broadcast::error::RecvError;
 use syno_protocol::{DeviceInfo, Capability, Message, Conversation, ClipboardItem};
 use uuid::Uuid;
 use std::sync::Arc;
+use std::time::Duration;
 use crate::{clipboard, shelf, media::{self, Players}, notifications::{self, Notifications}, StatusSnapshot, Statuses};
 
 pub fn emit_device_paired(app: &AppHandle, device: &DeviceInfo) {
@@ -92,9 +93,30 @@ pub fn emit_device_status(app: &AppHandle, device_id: Uuid, snapshot: &StatusSna
     }));
 }
 
+const SYNC_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// O telefone não avisa quando uma pasta muda: o PC confere ao conectar e de tempos em tempos.
+fn sync_regularly(core: Arc<SynoCore>) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(SYNC_INTERVAL).await;
+            for device_id in core.connected_devices().await {
+                sync(&core, device_id).await;
+            }
+        }
+    });
+}
+
+async fn sync(core: &SynoCore, device_id: Uuid) {
+    if let Err(e) = core.sync_folders(device_id).await {
+        tracing::warn!("pastas não sincronizadas: {e}");
+    }
+}
+
 /// Repassa os eventos do núcleo para a interface.
 pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statuses, notifications: Notifications, players: Players) {
     let mut events = core.subscribe();
+    sync_regularly(core.clone());
     tauri::async_runtime::spawn(async move {
         loop {
             match events.recv().await {
@@ -111,6 +133,7 @@ pub fn start_event_listener(app: AppHandle, core: Arc<SynoCore>, statuses: Statu
                             if let Err(e) = media::request(&core, device_id).await {
                                 tracing::debug!("mídia não pedida a {device_id}: {e}");
                             }
+                            sync(&core, device_id).await;
                         });
                     }
                     if let Some((device_id, activity)) = forward(&app, &core, &statuses, &notifications, &players, event) {
@@ -165,6 +188,15 @@ fn forward(app: &AppHandle, core: &Arc<SynoCore>, statuses: &Statuses, notificat
             let (app, core) = (app.clone(), core.clone());
             tauri::async_runtime::spawn(async move {
                 let _ = app.emit("shelf", shelf::items(&core).await);
+            });
+        }
+        CoreEvent::FoldersChanged => {
+            let (app, core) = (app.clone(), core.clone());
+            tauri::async_runtime::spawn(async move {
+                match core.synced_folders().await {
+                    Ok(folders) => { let _ = app.emit("synced-folders", folders); }
+                    Err(e) => tracing::warn!("pastas sincronizadas não lidas: {e}"),
+                }
             });
         }
         CoreEvent::Transfer(transfer) => {

@@ -555,8 +555,8 @@ impl TransportManager {
                             tokio::spawn(self.clone().answer_shelf_file(session.clone(), id, item));
                             return Ok(());
                         }
-                        Message::FileDownloadRequest { id, path } => {
-                            tokio::spawn(self.clone().answer_download(session.clone(), id, path));
+                        Message::FileDownloadRequest { id, path, quiet } => {
+                            tokio::spawn(self.clone().answer_download(session.clone(), id, path, quiet));
                             return Ok(());
                         }
                         message => message,
@@ -581,7 +581,7 @@ impl TransportManager {
     }
 
     /// Sem `async fn`: enviar pode reconectar, o que volta a chamar `handle_message`.
-    fn answer_download(self: Arc<Self>, session: Arc<Session>, id: Uuid, path: String) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+    fn answer_download(self: Arc<Self>, session: Arc<Session>, id: Uuid, path: String, quiet: bool) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         Box::pin(async move {
             let root = self.files.shared_root();
             let opened = tokio::task::spawn_blocking(move || browse::open(root.as_deref(), &path)).await
@@ -593,7 +593,7 @@ impl TransportManager {
                     return;
                 }
             };
-            let outgoing = Outgoing { id, name, requested: true, folder: None, quiet: false };
+            let outgoing = Outgoing { id, name, requested: true, folder: None, quiet };
             if let Err(e) = self.send_file(session.device_id, Capability::FileManager, outgoing, file).await {
                 tracing::debug!("arquivo pedido não foi: {e}");
             }

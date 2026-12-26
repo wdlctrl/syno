@@ -38,6 +38,13 @@ class MainActivity : ComponentActivity() {
 
     private val askStorage = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { syno.refreshAccess() }
 
+    private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        syno.refreshAccess()
+        if (granted) syno.publishStatus()
+        // Depois de duas recusas, o Android não pergunta mais: só nas informações do app.
+        else if (Build.VERSION.SDK_INT >= 31 && !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)) openAppInfo()
+    }
+
     private val scanQr = registerForActivityResult(ScanContract()) { result ->
         result.contents?.let { syno.pair(it) }
     }
@@ -78,9 +85,8 @@ class MainActivity : ComponentActivity() {
                     onOpenNotificationAccess = ::openNotificationAccess,
                     onOpenSilenceAccess = { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) },
                     onOpenFileAccess = ::openFileAccess,
-                    onOpenAppInfo = {
-                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
-                    },
+                    onAskBluetooth = { if (Build.VERSION.SDK_INT >= 31) askBluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                    onOpenAppInfo = ::openAppInfo,
                     onMuteApp = { id, muted -> syno.muteApp(id, muted) },
                     onSendClipboard = ::sendClipboard,
                     shelf = ShelfActions(
@@ -138,6 +144,8 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
         }
     }
+
+    private fun openAppInfo() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
 
     private fun openNotificationAccess() = startActivity(NotificationListener.settings(this))
 

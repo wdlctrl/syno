@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use syno_core::*;
-use syno_protocol::{AppInfo, Capability, DeviceInfo, DeviceStatus, FileAccessError, Media, MediaCommand, Message, Notification, NotificationAction, PhoneControl, Platform};
+use syno_protocol::{AppInfo, Capability, DeviceInfo, DeviceStatus, FileAccessError, Media, MediaCommand, Message, Notification, NotificationAction, Peripheral, Peripherals, PhoneControl, Platform};
 use tempfile::TempDir;
 use tokio::sync::broadcast::Receiver;
 use tokio::time::timeout;
@@ -225,6 +225,10 @@ async fn status_is_requested_and_published_only_while_enabled() {
         memory_total: 8_000_000_000,
         memory_free: 2_900_000_000,
         wifi_dbm: Some(-52),
+        peripherals: Some(Peripherals {
+            bluetooth_granted: true,
+            items: vec![Peripheral { name: "Fone".into(), kind: "headphones".into(), connection: "bluetooth".into(), battery: Some(60) }],
+        }),
     };
 
     pc.send_message(phone_id, Message::DeviceStatusRequest).await.unwrap();
@@ -838,4 +842,189 @@ async fn shelf_is_the_same_on_both_devices() {
     pc.connect_device(phone_id).await.unwrap();
     let back = shelf_until(&pc, |s| s.len() == 1 && s[0].item.from == "phone").await;
     assert!(matches!(&back[0].item.content, syno_protocol::ShelfContent::Text { text } if text == "de longe"));
+}
+
+/// Caminho e conteúdo de tudo o que há na pasta, fora o que é do syno.
+fn tree(root: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    fn walk(root: &std::path::Path, dir: &std::path::Path, found: &mut std::collections::BTreeMap<String, String>) {
+        for entry in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap()) {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, found);
+            } else {
+                found.insert(path.strip_prefix(root).unwrap().to_str().unwrap().into(), String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into());
+            }
+        }
+    }
+    let mut found = Default::default();
+    walk(root, root, &mut found);
+    found.retain(|path, _| !path.starts_with(".syno/"));
+    found
+}
+
+/// O que está na lixeira, sem a data da rodada.
+fn trashed(root: &std::path::Path) -> Vec<(String, String)> {
+    let rounds = std::fs::read_dir(root.join(".syno/lixeira")).into_iter().flatten();
+    let mut all: Vec<_> = rounds.flat_map(|round| tree(&round.unwrap().path())).collect();
+    all.sort();
+    all
+}
+
+fn files(expected: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+    expected.iter().map(|(path, content)| (path.to_string(), content.to_string())).collect()
+}
+
+struct Synced {
+    phone: Arc<SynoCore>,
+    pc: Arc<SynoCore>,
+    phone_id: uuid::Uuid,
+    pc_id: uuid::Uuid,
+    /// `Backup` no telefone e a pasta do PC.
+    there: std::path::PathBuf,
+    here: std::path::PathBuf,
+    id: uuid::Uuid,
+    _dirs: [TempDir; 4],
+}
+
+impl Synced {
+    async fn new() -> Self {
+        let dirs = [(); 4].map(|_| TempDir::new().unwrap());
+        let (phone, pc) = (device("phone", &dirs[0]).await, device("pc", &dirs[1]).await);
+        let phone_id = pair(&phone, &pc).await.id;
+        let pc_id = phone.get_paired_devices().await.unwrap()[0].id;
+        pc.toggle_feature(phone_id, Capability::FileManager, true).await.unwrap();
+        phone.toggle_feature(pc_id, Capability::FileManager, true).await.unwrap();
+        phone.set_shared_root(Some(dirs[2].path().into()));
+        let there = dirs[2].path().join("Backup");
+        std::fs::create_dir(&there).unwrap();
+        let here = dirs[3].path().to_path_buf();
+        let id = pc.add_synced_folder(phone_id, "Backup", &here).await.unwrap().id;
+        Self { phone, pc, phone_id, pc_id, there, here, id, _dirs: dirs }
+    }
+
+    fn write(&self, path: &str, content: &str) {
+        let path = self.there.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+
+    async fn sync(&self) -> syno_core::SyncedFolder {
+        let _ = timeout(WAIT * 2, self.pc.sync_folder(self.id)).await.expect("a rodada não terminou");
+        self.pc.synced_folders().await.unwrap().remove(0)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn synced_folder_follows_the_phone_and_loses_nothing() {
+    let s = Synced::new().await;
+    for (path, content) in [("a.txt", "a1"), ("sub/fundo/b.txt", "b1"), ("sub/c.txt", "c1"), ("vazio.txt", ""), (".trashed-1-x", "x"), (".stfolder/m", "x")] {
+        s.write(path, content);
+    }
+    let (mut transfers, mut there_transfers) = (s.pc.subscribe(), s.phone.subscribe());
+    let done = s.sync().await;
+    assert!(done.problem.is_none() && done.last_sync.is_some() && done.files == 4 && done.progress.is_none(), "{done:?}");
+    assert_eq!(tree(&s.here), files(&[("a.txt", "a1"), ("sub/fundo/b.txt", "b1"), ("sub/c.txt", "c1"), ("vazio.txt", "")]));
+    let time = |p: std::path::PathBuf| std::fs::metadata(p).unwrap().modified().unwrap();
+    assert_eq!(time(s.here.join("a.txt")), time(s.there.join("a.txt")));
+    for events in [&mut transfers, &mut there_transfers] {
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, CoreEvent::Transfer(_)), "a sincronização não enche a lista de transferências");
+        }
+    }
+
+    // Mudou, sumiu, e mudou dos dois lados.
+    s.write("a.txt", "a2 maior");
+    s.write("sub/c.txt", "c2 maior");
+    std::fs::write(s.here.join("sub/c.txt"), "daqui").unwrap();
+    std::fs::remove_dir_all(s.there.join("sub/fundo")).unwrap();
+    std::fs::write(s.here.join("só aqui.txt"), "meu").unwrap();
+    assert!(s.sync().await.problem.is_none());
+    let expected = files(&[("a.txt", "a2 maior"), ("sub/c.txt", "c2 maior"), ("sub/c (versão do PC).txt", "daqui"), ("vazio.txt", ""), ("só aqui.txt", "meu")]);
+    assert_eq!(tree(&s.here), expected);
+    assert!(!s.here.join("sub/fundo").exists());
+    assert_eq!(trashed(&s.here), [("a.txt".into(), "a1".into()), ("sub/fundo/b.txt".into(), "b1".into())]);
+
+    // Sem nada novo, nada muda. O que se apaga aqui volta; o que se edita aqui e some lá, fica.
+    s.sync().await;
+    assert_eq!(tree(&s.here), expected);
+    std::fs::remove_file(s.here.join("vazio.txt")).unwrap();
+    std::fs::write(s.here.join("a.txt"), "editado").unwrap();
+    std::fs::remove_file(s.there.join("a.txt")).unwrap();
+    s.sync().await;
+    assert_eq!(tree(&s.here)["a.txt"], "editado");
+    assert!(s.here.join("vazio.txt").exists());
+    assert_eq!(trashed(&s.here).len(), 2);
+
+    // Arquivo que vira pasta.
+    std::fs::remove_file(s.there.join("vazio.txt")).unwrap();
+    s.write("vazio.txt/dentro", "d");
+    assert!(s.sync().await.problem.is_none());
+    assert_eq!(tree(&s.here)["vazio.txt/dentro"], "d");
+
+    s.pc.remove_synced_folder(s.id).await.unwrap();
+    assert!(s.pc.synced_folders().await.unwrap().is_empty() && s.here.join("a.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn synced_folder_is_untouched_when_something_looks_wrong() {
+    let s = Synced::new().await;
+    s.write("a.txt", "a");
+    s.write("fechada/b.txt", "b");
+    s.sync().await;
+    let expected = tree(&s.here);
+
+    // Uma subpasta ilegível: o que falta pode só não ter sido visto.
+    use std::os::unix::fs::PermissionsExt;
+    let closed = s.there.join("fechada");
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::remove_file(s.there.join("a.txt")).unwrap();
+    if std::fs::read_dir(&closed).is_err() {
+        assert!(s.sync().await.problem.is_some_and(|p| p.contains("fechada")));
+        assert_eq!(tree(&s.here), expected);
+    }
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    std::fs::remove_dir_all(&closed).unwrap();
+    assert!(s.sync().await.problem.is_some_and(|p| p.contains("vazia")));
+    std::fs::remove_dir(&s.there).unwrap();
+    assert!(s.sync().await.problem.is_some_and(|p| p.contains("não existe mais")));
+    s.write("a.txt", "a");
+    s.phone.toggle_feature(s.pc_id, Capability::FileManager, false).await.unwrap();
+    assert!(s.sync().await.problem.is_some());
+    s.phone.toggle_feature(s.pc_id, Capability::FileManager, true).await.unwrap();
+    assert_eq!(tree(&s.here), expected);
+
+    // O disco do PC não está montado: nada é gravado no lugar dele.
+    let away = s.here.with_extension("fora");
+    std::fs::rename(&s.here, &away).unwrap();
+    std::fs::create_dir(&s.here).unwrap();
+    assert!(s.sync().await.problem.is_some_and(|p| p.contains("montado")));
+    assert!(tree(&s.here).is_empty());
+    std::fs::remove_dir(&s.here).unwrap();
+    std::fs::rename(&away, &s.here).unwrap();
+    assert!(s.sync().await.problem.is_none());
+    assert_eq!(tree(&s.here), files(&[("a.txt", "a")]));
+
+    // Uma pasta não recebe de dois lugares.
+    std::fs::create_dir(s.here.join("sub")).unwrap();
+    for local in [s.here.clone(), s.here.join("sub"), s.here.parent().unwrap().into()] {
+        assert!(s.pc.add_synced_folder(s.phone_id, "Outra", &local).await.is_err());
+    }
+    s.pc.remove_device(s.phone_id).await.unwrap();
+    assert!(s.pc.synced_folders().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn synced_folder_adopts_what_is_already_here() {
+    let s = Synced::new().await;
+    s.write("igual.txt", "mesmo");
+    s.write("outro.txt", "do telefone");
+    let modified = std::fs::metadata(s.there.join("igual.txt")).unwrap().modified().unwrap();
+    // Mesmo tamanho e data: é o mesmo arquivo. O conteúdo diferente mostra se ele foi trocado.
+    std::fs::write(s.here.join("igual.txt"), "MESMO").unwrap();
+    std::fs::File::options().write(true).open(s.here.join("igual.txt")).unwrap().set_modified(modified).unwrap();
+    std::fs::write(s.here.join("outro.txt"), "do pc").unwrap();
+    assert_eq!(s.sync().await.files, 2);
+    assert_eq!(tree(&s.here), files(&[("igual.txt", "MESMO"), ("outro.txt", "do telefone"), ("outro (versão do PC).txt", "do pc")]));
+    assert!(trashed(&s.here).is_empty());
 }

@@ -53,6 +53,10 @@ class SynoService : Service() {
         }
     }
 
+    private val peripheralReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = syno.peripheralsChanged()
+    }
+
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -75,6 +79,8 @@ class SynoService : Service() {
         scope.launch { syno.received.collect(::notifyReceived) }
         syno.start()
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        // Exportado porque o Bluetooth avisa de outro processo; só o sistema pode mandar estes avisos.
+        ContextCompat.registerReceiver(this, peripheralReceiver, PERIPHERAL_CHANGES, ContextCompat.RECEIVER_EXPORTED)
         scope.launch {
             syno.state.map { s -> s.devices.filter { it.connected }.map { it.name } }
                 .distinctUntilChanged()
@@ -117,6 +123,7 @@ class SynoService : Service() {
     override fun onDestroy() {
         scope.cancel()
         unregisterReceiver(batteryReceiver)
+        unregisterReceiver(peripheralReceiver)
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         multicast?.release()
         syno.stop()

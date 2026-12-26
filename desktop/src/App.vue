@@ -12,7 +12,7 @@ import PairingDrawer from './components/PairingDrawer.vue';
 import { theme, themes } from './theme';
 import {
   ago, capabilityGroups, capabilityLabel, plain,
-  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer, type PhoneApp, type ShelfItem, type PhoneControls, type PhoneNotifications, type TimelineEntry, type Transfer,
+  type CapabilityStatus, type DeviceInfo, type DeviceStatus, type MediaPlayer, type PhoneApp, type ShelfItem, type SyncedFolder, type PhoneControls, type PhoneNotifications, type TimelineEntry, type Transfer,
 } from './api';
 
 const tabs = ['início', 'mensagens', 'recursos', 'arquivos', 'apps', 'ajustes'] as const;
@@ -36,6 +36,7 @@ const transfers = ref<Transfer[]>([]);
 /** Pasta aberta em cada telefone. */
 const folders = ref<Record<string, string>>({});
 const shelf = ref<ShelfItem[]>([]);
+const synced = ref<SyncedFolder[]>([]);
 const apps = ref<Record<string, PhoneApp[] | null>>({});
 const pairing = ref(false);
 /** `null`: não dá para ligar nesta versão. */
@@ -333,6 +334,7 @@ onMounted(async () => {
       else ringing.value.delete(payload.deviceId);
     }),
     listen<ShelfItem[]>('shelf', (e) => { shelf.value = e.payload; }),
+    listen<SyncedFolder[]>('synced-folders', (e) => { synced.value = e.payload; }),
     listen<Transfer>('file-transfer', (e) => transferChanged(e.payload)),
     listen<'text' | 'image'>('clipboard-received', ({ payload }) => notify(payload === 'image' ? 'Imagem recebida, pronta para colar' : 'Texto recebido')),
     listen<TimelineEntry[]>('timeline', (e) => { timeline.value = e.payload; }),
@@ -340,6 +342,7 @@ onMounted(async () => {
   connected.value = new Set(await invoke<string[]>('get_connected_devices'));
   await loadDevices();
   shelf.value = await invoke<ShelfItem[]>('get_shelf').catch(() => []) ?? [];
+  synced.value = await invoke<SyncedFolder[]>('get_synced_folders').catch(() => []) ?? [];
   timeline.value = await invoke<TimelineEntry[]>('get_timeline').catch(() => []);
   autostart.value = await invoke<boolean | null>('get_autostart').catch(() => null);
 });
@@ -417,6 +420,8 @@ onUnmounted(() => {
         :online="online"
         :capability="capabilities.FileManager"
         :query="query"
+        :synced="synced.filter((f) => f.device_id === selected!.id)"
+        :now="now"
         :path="folders[selected!.id] ?? ''"
         @update:path="folders[selected!.id] = $event"
         @navigated="query = ''"

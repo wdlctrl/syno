@@ -91,6 +91,7 @@ fun MainScreen(
     onOpenNotificationAccess: () -> Unit,
     onOpenSilenceAccess: () -> Unit,
     onOpenFileAccess: () -> Unit,
+    onAskBluetooth: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onMuteApp: (String, Boolean) -> Unit,
     onSendClipboard: () -> Unit,
@@ -148,7 +149,7 @@ fun MainScreen(
                         if (enabled && missing) openTab(TABS.lastIndex)
                     }
                     2 -> Shelf(state, query, shelf) { onToggle("Shelf", true) }
-                    else -> Settings(state, query, onOpenNotificationAccess, onOpenSilenceAccess, onOpenFileAccess, onOpenAppInfo, onMuteApp, look, onLook)
+                    else -> Settings(state, query, onOpenNotificationAccess, onOpenSilenceAccess, onOpenFileAccess, onAskBluetooth, onOpenAppInfo, onMuteApp, look, onLook)
                 }
             }
             state.transfers.forEach { TransferRow(it) { onCancelTransfer(it.id) } }
@@ -316,6 +317,7 @@ private fun Settings(
     onOpenAccess: () -> Unit,
     onOpenSilenceAccess: () -> Unit,
     onOpenFileAccess: () -> Unit,
+    onAskBluetooth: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onMute: (String, Boolean) -> Unit,
     look: Look,
@@ -329,6 +331,10 @@ private fun Settings(
         if (!state.canBrowse) SynoSection("arquivos pelo PC") {
             Text("para o PC ver as pastas, baixar e enviar arquivos, o Android pede o acesso a todos os arquivos", style = mono())
             SynoButton("dar acesso", onOpenFileAccess)
+        }
+        if (!state.canSeeBluetooth) SynoSection("conectados ao telefone") {
+            Text("para o PC mostrar o fone, o relógio e o que mais estiver no Bluetooth, o Android pede a permissão \"dispositivos próximos\"", style = mono())
+            SynoButton("dar acesso", onAskBluetooth)
         }
         if (!state.canSilence) SynoSection("silêncio pelo PC") {
             Text("para o PC pôr o telefone em silêncio, o Android pede o acesso ao \"não perturbe\"", style = mono())

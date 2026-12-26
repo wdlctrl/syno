@@ -114,6 +114,22 @@ pub struct Status {
     pub memory_total: u64,
     pub memory_free: u64,
     pub wifi_dbm: Option<i32>,
+    pub peripherals: Peripherals,
+}
+
+/// Os campos são explicados em `syno_protocol::Peripherals`.
+#[derive(uniffi::Record)]
+pub struct Peripherals {
+    pub bluetooth_granted: bool,
+    pub items: Vec<Peripheral>,
+}
+
+#[derive(uniffi::Record)]
+pub struct Peripheral {
+    pub name: String,
+    pub kind: String,
+    pub connection: String,
+    pub battery: Option<u8>,
 }
 
 /// Os campos são explicados em `syno_protocol::Notification`.
@@ -353,6 +369,12 @@ impl SynoNode {
             memory_total: status.memory_total,
             memory_free: status.memory_free,
             wifi_dbm: status.wifi_dbm,
+            peripherals: Some(syno_protocol::Peripherals {
+                bluetooth_granted: status.peripherals.bluetooth_granted,
+                items: status.peripherals.items.into_iter()
+                    .map(|p| syno_protocol::Peripheral { name: p.name, kind: p.kind, connection: p.connection, battery: p.battery })
+                    .collect(),
+            }),
         });
         self.broadcast(message).await
     }
@@ -627,6 +649,8 @@ fn translate(event: CoreEvent) -> Option<Event> {
             _ => None,
         },
         CoreEvent::ShelfChanged => Some(Event::ShelfChanged),
+        // Por enquanto, só o PC guarda pastas sincronizadas.
+        CoreEvent::FoldersChanged => None,
         CoreEvent::Transfer(t) => Some(Event::TransferChanged {
             transfer: Transfer {
                 id: t.id.to_string(),

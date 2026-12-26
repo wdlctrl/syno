@@ -3,13 +3,14 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import CycleButton from './CycleButton.vue';
 import FileThumb from './FileThumb.vue';
+import SyncedFolders from './SyncedFolders.vue';
 import { hasThumbnail } from '../thumbnails';
 import { storedChoice } from '../stored';
-import { fileSize, plain, shortDate, type CapabilityStatus, type DeviceInfo, type FileEntry } from '../api';
+import { fileSize, plain, shortDate, type CapabilityStatus, type DeviceInfo, type FileEntry, type SyncedFolder } from '../api';
 
 const PAGE = 200;
 
-const props = defineProps<{ device: DeviceInfo; online: boolean; capability?: CapabilityStatus; query: string }>();
+const props = defineProps<{ device: DeviceInfo; online: boolean; capability?: CapabilityStatus; query: string; synced: SyncedFolder[]; now: number }>();
 const emit = defineEmits<{ toggle: [key: string, enabled: boolean]; notify: [message: string, error?: boolean]; navigated: [] }>();
 /** Relativo à raiz do telefone, que é "". */
 const path = defineModel<string>('path', { required: true });
@@ -105,6 +106,17 @@ async function download() {
   busy.value = null;
 }
 
+/** O PC pergunta onde guardar. */
+async function synchronize() {
+  try {
+    if (await invoke<boolean>('add_synced_folder', { deviceId: props.device.id, path: path.value })) emit('notify', 'Sincronizando. Acompanhe em arquivos, na pasta telefone');
+  } catch (e) {
+    emit('notify', String(e), true);
+  }
+}
+
+const isSynced = computed(() => props.synced.some((f) => path.value === f.remote || path.value.startsWith(`${f.remote}/`)));
+
 const rowsSelected = () => entries.value.filter((e) => selected.value.has(e.name)).map((e) => e.name);
 
 async function upload() {
@@ -135,6 +147,7 @@ onUnmounted(() => { request++; });
 
 <template>
   <main class="files">
+    <SyncedFolders v-if="synced.length && !path && capability?.enabled" :folders="synced" :online="online" :now="now" @open="go" @notify="(m, e) => emit('notify', m, e)" />
     <div v-if="message" class="notice">
       <p>{{ message }}</p>
       <button v-if="capability?.available && !capability.enabled" class="primary" @click="emit('toggle', 'FileManager', true)">ligar</button>
@@ -148,6 +161,7 @@ onUnmounted(() => { request++; });
           </template>
         </nav>
         <div class="tools">
+          <button v-if="path && !error && !isSynced" class="link" title="Trazer para uma pasta do PC e manter igual" @click="synchronize">sincronizar esta pasta</button>
           <button v-if="hiddenCount" class="link" :aria-pressed="hidden" @click="hidden = !hidden">{{ hidden ? 'esconder ocultos' : `mostrar ocultos, ${hiddenCount}` }}</button>
           <CycleButton v-model="view" label="ver" :options="views" />
           <CycleButton v-model="order" label="ordem" :options="orders" />

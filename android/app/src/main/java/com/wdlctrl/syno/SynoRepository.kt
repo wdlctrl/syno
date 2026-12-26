@@ -51,6 +51,8 @@ data class SynoState(
     val canSilence: Boolean = false,
     /** Acesso a todos os arquivos, para o PC ver as pastas. */
     val canBrowse: Boolean = false,
+    /** Permissão "dispositivos próximos", para o PC ver o que está no Bluetooth. */
+    val canSeeBluetooth: Boolean = false,
     val shelf: List<ShelfItem> = emptyList(),
 ) {
     val selected: Device? get() = devices.find { it.id == selectedId }
@@ -88,6 +90,8 @@ class SynoRepository(private val app: Context) : EventListener {
     /** O que os PCs já sabem; nulo enquanto não houver o que comparar. */
     private var mirrored: Map<String, Mirrored>? = null
 
+    private val peripheralSignal = Channel<Unit>(Channel.CONFLATED)
+
     private val mediaSignal = Channel<Unit>(Channel.CONFLATED)
     private val mediaLock = Mutex()
     private var sentMedia: PhoneMedia? = null
@@ -102,6 +106,13 @@ class SynoRepository(private val app: Context) : EventListener {
                 // Os apps costumam mexer em várias de uma vez.
                 delay(150)
                 syncNotifications()
+            }
+        }
+        launch {
+            for (signal in peripheralSignal) {
+                // O aviso chega antes de o sistema terminar de conectar ou desconectar.
+                delay(1500)
+                publishStatus().join()
             }
         }
         launch {
@@ -182,6 +193,10 @@ class SynoRepository(private val app: Context) : EventListener {
         status?.let { node().publishStatus(it) }
     }
 
+    fun peripheralsChanged() {
+        peripheralSignal.trySend(Unit)
+    }
+
     // ---- Notificações ----
 
     fun notificationsChanged() {
@@ -196,6 +211,7 @@ class SynoRepository(private val app: Context) : EventListener {
                 notificationApps = choices.all(),
                 canSilence = PhoneControls.canSilence(app),
                 canBrowse = canBrowseFiles(app),
+                canSeeBluetooth = canSeeBluetooth(app),
             )
         }
         try {

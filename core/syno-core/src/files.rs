@@ -80,8 +80,16 @@ pub(crate) struct Permissions {
 /// O que combinamos com quem vai mandar um arquivo pedido.
 struct Request {
     progress: mpsc::UnboundedSender<Fetch>,
-    /// Só para a prateleira: onde gravar e o tamanho que o arquivo tem de ter.
-    shelf: Option<(PathBuf, u64)>,
+    place: Place,
+}
+
+/// Onde gravar um arquivo pedido. Só os que vão para os recebidos aparecem na lista de transferências.
+#[derive(Clone)]
+enum Place {
+    Downloads,
+    /// Com o tamanho que o arquivo tem de ter.
+    Shelf(PathBuf, u64),
+    Folder(PathBuf),
 }
 
 /// Como anda um arquivo que pedimos.
@@ -195,17 +203,22 @@ impl FileTransfers {
     }
 
     pub(crate) fn expect(&self, device_id: Uuid, id: Uuid) -> Expected<'_> {
-        self.expect_file((device_id, id), None)
+        self.expect_file((device_id, id), Place::Downloads)
     }
 
     /// Grava em `dir`, sem aparecer na lista de transferências.
     pub(crate) fn expect_on_shelf(&self, device_id: Uuid, id: Uuid, dir: PathBuf, size: u64) -> Expected<'_> {
-        self.expect_file((device_id, id), Some((dir, size)))
+        self.expect_file((device_id, id), Place::Shelf(dir, size))
     }
 
-    fn expect_file(&self, key: IncomingKey, shelf: Option<(PathBuf, u64)>) -> Expected<'_> {
+    /// Como em `expect_on_shelf`, para uma pasta sincronizada.
+    pub(crate) fn expect_in_folder(&self, device_id: Uuid, id: Uuid, dir: PathBuf) -> Expected<'_> {
+        self.expect_file((device_id, id), Place::Folder(dir))
+    }
+
+    fn expect_file(&self, key: IncomingKey, place: Place) -> Expected<'_> {
         let (sender, progress) = mpsc::unbounded_channel();
-        self.expected.lock().unwrap().insert(key, Request { progress: sender, shelf });
+        self.expected.lock().unwrap().insert(key, Request { progress: sender, place });
         Expected { owner: self, key, progress }
     }
 
@@ -215,21 +228,21 @@ impl FileTransfers {
         }
     }
 
-    fn shelf_request(&self, offer: &Offer, key: &IncomingKey) -> Option<(PathBuf, u64)> {
-        self.expected.lock().unwrap().get(key).filter(|_| offer.requested)?.shelf.clone()
+    fn requested_place(&self, offer: &Offer, key: &IncomingKey) -> Option<Place> {
+        self.expected.lock().unwrap().get(key).filter(|_| offer.requested).map(|r| r.place.clone())
     }
 
     /// Onde gravar, ou por que não.
     async fn destination(&self, offer: &Offer, key: &IncomingKey, permissions: &Permissions) -> std::result::Result<PathBuf, FileError> {
-        let shelf = self.shelf_request(offer, key);
-        let allowed = if let Some((dir, size)) = shelf {
-            return match permissions.shelf {
-                true if offer.size == size => Ok(dir),
-                true => Err(FileError::Changed),
-                false => Err(FileError::Disabled),
-            };
-        } else if offer.requested {
-            permissions.browse && self.expected.lock().unwrap().contains_key(key)
+        let allowed = if offer.requested {
+            match self.requested_place(offer, key) {
+                Some(Place::Shelf(dir, size)) if permissions.shelf => {
+                    return if offer.size == size { Ok(dir) } else { Err(FileError::Changed) };
+                }
+                Some(Place::Folder(dir)) if permissions.browse => return Ok(dir),
+                Some(Place::Downloads) => permissions.browse,
+                _ => false,
+            }
         } else if offer.folder.is_some() {
             permissions.browse
         } else {
@@ -337,7 +350,7 @@ impl FileTransfers {
         let offer: Offer = timeout(REPLY_TIMEOUT, read_frame(&mut recv, MAX_FRAME)).await
             .map_err(|_| FileError::Disconnected)??;
         let key = (device_id, offer.id);
-        let quiet = self.shelf_request(&offer, &key).is_some();
+        let quiet = matches!(self.requested_place(&offer, &key), Some(Place::Shelf(..) | Place::Folder(_)));
         let destination = self.destination(&offer, &key, &permissions).await;
         let mut resumes = {
             let mut incoming = self.incoming.lock().unwrap();
@@ -619,7 +632,7 @@ pub(crate) fn reserve(dir: &Path, name: &str) -> io::Result<PathBuf> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
-fn split_extension(name: &str) -> (&str, &str) {
+pub(crate) fn split_extension(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(dot) if dot > 0 && name.len() - dot <= 16 => name.split_at(dot),
         _ => (name, ""),

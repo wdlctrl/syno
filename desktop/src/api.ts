@@ -27,6 +27,17 @@ export interface DeviceStatus {
   memory_free: number;
   wifi_dbm: number | null;
   received_at: string;
+  /** `null` se o syno do telefone for antigo. */
+  peripherals: { bluetooth_granted: boolean; items: Peripheral[] } | null;
+}
+
+/** Espelha `Peripheral` do protocolo. */
+export interface Peripheral {
+  name: string;
+  kind: string;
+  connection: string;
+  /** De 0 a 100; `null` se o aparelho não informa. */
+  battery: number | null;
 }
 
 /** Espelha `PhoneNotifications` do backend. */
@@ -133,6 +144,21 @@ export interface ShelfItem {
   image: boolean;
   /** O conteúdo já está neste PC. */
   ready: boolean;
+}
+
+/** Espelha `SyncedFolder` do núcleo. */
+export interface SyncedFolder {
+  id: string;
+  device_id: string;
+  /** Pasta do telefone, relativa à raiz. */
+  remote: string;
+  local: string;
+  last_sync: string | null;
+  /** Por que a última rodada falhou, ou o que ficou de fora dela. */
+  problem: string | null;
+  files: number;
+  /** Vistos e total; nulo se está parada. */
+  progress: [number, number] | null;
 }
 
 /** Espelha `TimelineEntry` do núcleo. */

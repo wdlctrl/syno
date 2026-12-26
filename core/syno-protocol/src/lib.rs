@@ -195,6 +195,29 @@ pub struct DeviceStatus {
     pub memory_free: u64,
     /// `None` fora do Wi-Fi ou quando o sistema não informa.
     pub wifi_dbm: Option<i32>,
+    /// `None` em versões antigas do syno.
+    #[serde(default)]
+    pub peripherals: Option<Peripherals>,
+}
+
+/// O que está ligado ao telefone.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Peripherals {
+    /// `false` quando falta a permissão do Android; os de cabo aparecem mesmo assim.
+    pub bluetooth_granted: bool,
+    pub items: Vec<Peripheral>,
+}
+
+/// `kind` e `connection` são textos para um valor novo não derrubar versões antigas.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Peripheral {
+    pub name: String,
+    /// `headphones`, `watch`, `keyboard`…; `other` quando não se sabe.
+    pub kind: String,
+    /// `bluetooth`, `usb` ou `cable`.
+    pub connection: String,
+    /// De 0 a 100; `None` se o aparelho não informa.
+    pub battery: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -233,7 +256,13 @@ pub enum Message {
     FileListRequest { id: Uuid, path: String },
     FileListResponse { id: Uuid, result: Result<FileListing, FileAccessError> },
     /// O arquivo chega em uma stream com o mesmo `id`.
-    FileDownloadRequest { id: Uuid, path: String },
+    FileDownloadRequest {
+        id: Uuid,
+        path: String,
+        /// Faz parte de uma sincronização: não aparece na lista de transferências.
+        #[serde(default)]
+        quiet: bool,
+    },
     FileDownloadFailed { id: Uuid, error: FileAccessError },
     /// Só para quem avisou em `FileListing::thumbnails`: versões antigas não conhecem.
     FileThumbnailRequest { id: Uuid, path: String },
@@ -669,4 +698,19 @@ pub enum TimelineEventType {
     Pairing = 11,
     SyncFolder = 12,
     PhotoBackup = 13,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_from_older_versions_is_accepted() {
+        let old = serde_json::json!({
+            "battery_level": 78, "charging": true, "power_saver": false, "temperature_celsius": 31.5,
+            "storage_total": 1, "storage_free": 1, "memory_total": 1, "memory_free": 1, "wifi_dbm": null,
+        });
+        let status: DeviceStatus = serde_json::from_value(old).unwrap();
+        assert_eq!(status.peripherals, None);
+    }
 }

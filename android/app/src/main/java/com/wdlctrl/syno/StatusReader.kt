@@ -13,7 +13,7 @@ import android.os.PowerManager
 import android.os.storage.StorageManager
 import com.wdlctrl.syno.ffi.Status
 
-/** Lê o estado do aparelho mostrado no PC. Nada aqui exige permissão do usuário. Faz E/S. */
+/** Lê o estado do aparelho mostrado no PC. Só o Bluetooth exige permissão; sem ela, fica de fora. Faz E/S. */
 fun readStatus(context: Context): Status? {
     // O Android guarda o último aviso de bateria e o devolve na hora.
     val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return null
@@ -34,6 +34,7 @@ fun readStatus(context: Context): Status? {
         memoryTotal = memory.totalMem.toULong(),
         memoryFree = memory.availMem.toULong(),
         wifiDbm = wifiSignal(context),
+        peripherals = readPeripherals(context),
     )
 }
 

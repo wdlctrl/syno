@@ -15,6 +15,7 @@ Esforço: **P** pequeno, **M** médio, **G** grande. É uma comparação entre o
 - [x] Conexão só na rede local, criptografada, que volta sozinha
 - [x] Texto copiado, nos dois sentidos
 - [x] Painel do desktop com bateria, armazenamento, memória, temperatura e Wi-Fi
+- [ ] Ver no PC o que está conectado ao telefone, por Bluetooth, USB ou fone com fio (falta testar no telefone real)
 - [x] Envio de arquivos nos dois sentidos
 - [x] Retomada automática de envios interrompidos (até 5 minutos)
 - [x] Ícone novo, na identidade do Akoue e do Hodie
@@ -69,6 +70,8 @@ Preenche os espaços "em breve" da tela inicial. Notificações e mídia usam a 
 - Rodar ao lado do Syncthing, em pastas de teste, antes de substituí-lo.
 
 Começa pelo sentido único, que já atende ao backup do Hodie. Os dois sentidos vêm depois.
+
+**Onde está (26/12/2026):** do telefone para o PC já funciona nos testes automáticos; falta testar no telefone real, ao lado do Syncthing.
 
 **Pronta quando:** dá para achar uma foto no telefone e trazê-la para o PC sem cabo e sem tocar no aparelho, e o Syncthing pode ser desinstalado.
 

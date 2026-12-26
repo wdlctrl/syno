@@ -55,7 +55,7 @@ private fun bluetooth(context: Context): List<Peripheral> = try {
         .map {
             Peripheral(
                 name = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) it.alias else null) ?: it.name ?: "Bluetooth",
-                kind = kind(it.bluetoothClass),
+                kind = kind(it),
                 connection = "bluetooth",
                 battery = (it.hidden("getBatteryLevel") as? Int)?.takeIf { level -> level in 0..100 }?.toUByte(),
             )
@@ -72,6 +72,20 @@ private fun BluetoothDevice.hidden(method: String): Any? = try {
 } catch (e: ReflectiveOperationException) {
     Log.d("syno", "$method indisponível", e)
     null
+}
+
+/** Alguns fones não dizem o que são, mas anunciam os serviços de som e de chamada. */
+@SuppressLint("MissingPermission")
+private fun kind(device: BluetoothDevice): String {
+    val declared = kind(device.bluetoothClass)
+    if (declared != "other" && declared != "audio") return declared
+    val services = device.uuids.orEmpty().map { it.uuid.toString().take(8).lowercase() }
+    return when {
+        // HFP e HSP: também atende chamadas.
+        "0000111e" in services || "00001108" in services -> "headphones"
+        "0000110b" in services -> "audio"
+        else -> declared
+    }
 }
 
 private fun kind(type: BluetoothClass?): String = when (type?.majorDeviceClass) {

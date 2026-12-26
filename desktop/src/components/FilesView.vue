@@ -3,12 +3,12 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import CycleButton from './CycleButton.vue';
 import FileThumb from './FileThumb.vue';
-import SyncStatus from './SyncStatus.vue';
 import { hasThumbnail } from '../thumbnails';
 import { storedChoice } from '../stored';
-import { fileSize, plain, shortDate, type CapabilityStatus, type DeviceInfo, type FileEntry, type SyncedFolder } from '../api';
+import { ago, fileSize, plain, shortDate, type CapabilityStatus, type DeviceInfo, type FileEntry, type SyncedFolder } from '../api';
 
 const PAGE = 200;
+const SYNC_ICON = 'M20 11a8 8 0 00-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0014.5 3.5L20 15M20 20v-5h-5';
 
 const props = defineProps<{ device: DeviceInfo; online: boolean; capability?: CapabilityStatus; query: string; synced: SyncedFolder[]; now: number }>();
 const emit = defineEmits<{ toggle: [key: string, enabled: boolean]; notify: [message: string, error?: boolean]; navigated: [] }>();
@@ -114,6 +114,7 @@ async function download() {
 }
 
 async function startFolder() {
+  show('main');
   newFolder.value = '';
   await nextTick();
   nameInput.value?.focus();
@@ -137,6 +138,7 @@ async function createFolder() {
 
 /** O PC pergunta onde guardar. */
 async function synchronize() {
+  show('main');
   try {
     if (await invoke<boolean>('add_synced_folder', { deviceId: props.device.id, path: path.value })) emit('notify', 'Sincronizando');
   } catch (e) {
@@ -146,6 +148,50 @@ async function synchronize() {
 
 /** A sincronização que cobre a pasta aberta, seja ela ou uma acima. */
 const current = computed(() => props.synced.find((f) => path.value === f.remote || path.value.startsWith(`${f.remote}/`)));
+
+/** O que a linha de cima mostra: os comandos de sempre, os menos usados ou os da sincronização. */
+const panel = ref<'main' | 'more' | 'sync'>('main');
+/** `parar` espera a confirmação. */
+const stopping = ref(false);
+
+function show(next: typeof panel.value) {
+  panel.value = next;
+  stopping.value = false;
+}
+watch(() => current.value?.id, () => show('main'));
+
+const syncShort = computed(() => {
+  const f = current.value;
+  if (!f) return '';
+  if (f.progress) return f.progress[1] ? `${f.progress[0]} de ${f.progress[1]}` : 'sincronizando…';
+  // O resto da explicação aparece ao abrir.
+  if (f.problem) return f.problem.split(';')[0];
+  return f.last_sync ? ago(f.last_sync, props.now) : 'ainda não sincronizada';
+});
+const syncDetail = computed(() => {
+  const f = current.value;
+  if (!f) return '';
+  // O começo já está no selo.
+  const rest = f.problem && !f.progress ? f.problem.split(';').slice(1).join(';').trim() : '';
+  return rest || `${f.local} · ${f.files === 1 ? '1 arquivo' : `${f.files} arquivos`}`;
+});
+
+async function syncNow() {
+  try {
+    await invoke('sync_folder', { id: current.value!.id });
+  } catch (e) {
+    emit('notify', String(e), true);
+  }
+}
+
+async function stopSync() {
+  try {
+    await invoke('remove_synced_folder', { id: current.value!.id });
+    emit('notify', 'Sincronização desfeita. Os arquivos ficaram no PC');
+  } catch (e) {
+    emit('notify', String(e), true);
+  }
+}
 
 /** O que o ícone da pasta diz; vazio se ela não tem a ver com sincronização. */
 function syncMark(entry: FileEntry): { state: 'ok' | 'busy' | 'problem' | 'inside'; label: string } | null {
@@ -181,6 +227,7 @@ watch([path, () => props.device.id], () => {
   selected.value = new Set();
   shown.value = PAGE;
   newFolder.value = null;
+  show('main');
   emit('navigated');
   load();
 });
@@ -202,14 +249,35 @@ onUnmounted(() => { request++; });
             <span v-if="i" class="faint" aria-hidden="true">/</span>
             <button :class="{ current: i === crumbs.length - 1 }" :aria-current="i === crumbs.length - 1 ? 'page' : undefined" @click="go(c.path)">{{ c.name }}</button>
           </template>
+          <button v-if="current" class="chip" :class="{ on: panel === 'sync', problem: current.problem && !current.progress, busy: current.progress }" :aria-expanded="panel === 'sync'" :aria-label="`Sincronização: ${syncShort}`" @click="show(panel === 'sync' ? 'main' : 'sync')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="SYNC_ICON" /></svg><span>{{ syncShort }}</span>
+          </button>
+          <span v-if="current && panel === 'sync'" class="detail">{{ syncDetail }}</span>
         </nav>
         <div class="tools">
-          <button v-if="canCreate && !error && newFolder === null" class="link" @click="startFolder">nova pasta</button>
-          <button v-if="path && !error && !current" class="link" title="Trazer para uma pasta do PC e manter igual" @click="synchronize">sincronizar esta pasta</button>
-          <button v-if="hiddenCount" class="link" :aria-pressed="hidden" @click="hidden = !hidden">{{ hidden ? 'esconder ocultos' : `mostrar ocultos, ${hiddenCount}` }}</button>
-          <CycleButton v-model="view" label="ver" :options="views" />
-          <CycleButton v-model="order" label="ordem" :options="orders" />
-          <button class="link" :disabled="loading" @click="load">atualizar</button>
+          <template v-if="panel === 'sync' && current">
+            <template v-if="stopping">
+              <button class="link" title="Os arquivos ficam no PC" @click="stopSync">parar mesmo</button>
+              <button class="link" @click="stopping = false">voltar</button>
+            </template>
+            <template v-else>
+              <button class="link" :disabled="!online || !!current.progress" @click="syncNow">sincronizar agora</button>
+              <button class="link" @click="stopping = true">parar</button>
+              <button class="link now" @click="show('main')">menos</button>
+            </template>
+          </template>
+          <template v-else-if="panel === 'more'">
+            <button v-if="path && !error && !current" class="link" title="Trazer para uma pasta do PC" @click="synchronize">sincronizar esta pasta</button>
+            <button v-if="canCreate && !error" class="link" @click="startFolder">nova pasta</button>
+            <button v-if="hiddenCount" class="link" :aria-pressed="hidden" @click="hidden = !hidden">{{ hidden ? 'esconder ocultos' : `mostrar ocultos, ${hiddenCount}` }}</button>
+            <button class="link" :disabled="loading" @click="load">atualizar</button>
+            <button class="link now" @click="show('main')">menos</button>
+          </template>
+          <template v-else>
+            <CycleButton v-model="view" label="ver" :options="views" />
+            <CycleButton v-model="order" label="ordem" :options="orders" />
+            <button class="link" @click="show('more')">mais</button>
+          </template>
         </div>
       </div>
 
@@ -218,8 +286,6 @@ onUnmounted(() => { request++; });
         <button class="link" type="submit" :disabled="!newFolder.trim() || creating">{{ creating ? 'criando…' : 'criar' }}</button>
         <button class="link" type="button" @click="newFolder = null">cancelar</button>
       </form>
-      <SyncStatus v-if="current" :key="current.id" :folder="current" :online="online" :now="now" @notify="(m, e) => emit('notify', m, e)" />
-
       <div v-if="error" class="notice">
         <p>{{ error }}</p>
         <button class="primary" @click="load">tentar de novo</button>
@@ -238,7 +304,7 @@ onUnmounted(() => { request++; });
           <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path :d="e.is_dir ? 'M3 6h6l2 2h10v11H3z' : selected.has(e.name) ? 'M5 12.5l4.5 4.5L19 7.5' : 'M14 3H6v18h12V7zM14 3v4h4'" /></svg>
           <span class="name" :title="e.name">{{ e.name }}</span>
           <span v-if="marks.get(e.name)" class="sync" :class="marks.get(e.name)!.state" role="img" :aria-label="marks.get(e.name)!.label" :title="marks.get(e.name)!.label">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 00-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0014.5 3.5L20 15M20 20v-5h-5" /></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="SYNC_ICON" /></svg>
           </span>
           <span class="mono size">{{ e.is_dir ? '' : fileSize(e.size) }}</span>
           <span class="mono date">{{ e.modified ? shortDate(e.modified) : '' }}</span>
@@ -265,6 +331,13 @@ onUnmounted(() => { request++; });
 .bar nav button { min-height: 44px; padding: 0 6px; color: var(--secondary); overflow-wrap: anywhere; }
 .bar nav button:hover, .bar nav .current { color: var(--fg); }
 .bar nav button:first-child { margin-left: -6px; }
+.bar nav .chip { min-height: 30px; max-width: 100%; margin-left: 8px; padding: 0 12px; display: flex; align-items: center; gap: 8px; border-radius: 15px; background: var(--surface); font-size: 12px; }
+.bar nav .chip:hover, .bar nav .chip.on { background: var(--raised); }
+.chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip svg { flex: none; width: 16px; height: 16px; stroke-width: 1.6; color: var(--accent-text); }
+.bar nav .chip.problem, .chip.problem svg { color: var(--danger); }
+.chip.busy svg { animation: turn 1.6s linear infinite; }
+.detail { min-width: 0; margin-left: 8px; font-size: 12px; color: var(--secondary); overflow-wrap: anywhere; }
 .tools { display: flex; flex-wrap: wrap; gap: 0 16px; }
 .new-folder { display: flex; align-items: center; gap: 16px; padding: 4px 0 8px; }
 .new-folder input { flex: 0 1 320px; min-width: 0; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--fg); font: 13px var(--font-mono); }
@@ -282,7 +355,7 @@ onUnmounted(() => { request++; });
 .entry .sync.problem svg { color: var(--danger); }
 .sync.busy svg { animation: turn 1.6s linear infinite; }
 @keyframes turn { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .sync.busy svg { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .sync.busy svg, .chip.busy svg { animation: none; } }
 .blocks .sync { position: absolute; top: 16px; right: 16px; }
 .size { width: 76px; text-align: right; }
 .date { width: 104px; text-align: right; }

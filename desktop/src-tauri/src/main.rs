@@ -144,6 +144,7 @@ async fn main() {
             file_thumbnail,
             download_files,
             send_files,
+            send_folder,
             cancel_transfer,
             get_notifications,
             request_notifications,

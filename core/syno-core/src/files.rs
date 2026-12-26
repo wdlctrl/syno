@@ -16,6 +16,7 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tokio::fs::File;
@@ -68,6 +69,25 @@ pub(crate) struct Outgoing {
     pub folder: Option<String>,
     /// Não aparece na lista de transferências.
     pub quiet: bool,
+    /// Para quem acompanha de fora.
+    pub meter: Option<Arc<Meter>>,
+}
+
+/// Andamento de um arquivo que faz parte de um envio maior.
+#[derive(Default)]
+pub(crate) struct Meter {
+    moved: AtomicU64,
+    waiting: AtomicBool,
+}
+
+impl Meter {
+    pub fn moved(&self) -> u64 {
+        self.moved.load(Ordering::Relaxed)
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.waiting.load(Ordering::Relaxed)
+    }
 }
 
 /// O que o dispositivo pode fazer agora.
@@ -265,6 +285,15 @@ impl FileTransfers {
         })
     }
 
+    pub(crate) fn resume_window(&self) -> Duration {
+        self.resume_window
+    }
+
+    /// Põe na lista de transferências algo que não é um arquivo só.
+    pub(crate) fn track(&self, transfer: Transfer) -> Job<'_> {
+        Job::start(self, transfer, false)
+    }
+
     pub fn cancel(&self, id: Uuid) {
         if let Some(active) = self.active.lock().unwrap().get(&id) {
             active.cancel.notify_one();
@@ -297,6 +326,7 @@ impl FileTransfers {
             requested: outgoing.requested,
             state: TransferState::Active,
         }, outgoing.quiet);
+        job.meter = outgoing.meter;
         let result = self.send_until_done(connection, reconnect, &mut source, &mut job).await;
         job.finish(result.clone().map(|()| None));
         result.map_err(Into::into)
@@ -663,11 +693,12 @@ pub(crate) fn safe_name(name: &str) -> String {
 }
 
 /// Uma transferência em andamento; avisa a interface e some da lista ao terminar.
-struct Job<'a> {
+pub(crate) struct Job<'a> {
     owner: &'a FileTransfers,
-    transfer: Transfer,
+    pub transfer: Transfer,
     quiet: bool,
-    cancel: Arc<Notify>,
+    meter: Option<Arc<Meter>>,
+    pub cancel: Arc<Notify>,
     reported: Instant,
     /// Bytes que passaram por aqui, somando todas as tentativas.
     moved: u64,
@@ -678,7 +709,7 @@ impl<'a> Job<'a> {
         let device_id = transfer.device_id;
         let cancel = Arc::new(Notify::new());
         owner.active.lock().unwrap().insert(transfer.id, Active { device_id, cancel: cancel.clone() });
-        let job = Self { owner, transfer, quiet, cancel, reported: Instant::now(), moved: 0 };
+        let job = Self { owner, transfer, quiet, meter: None, cancel, reported: Instant::now(), moved: 0 };
         job.report();
         job
     }
@@ -686,6 +717,7 @@ impl<'a> Job<'a> {
     fn advance(&mut self, bytes: usize) {
         self.transfer.transferred += bytes as u64;
         self.moved += bytes as u64;
+        self.measure();
         if self.reported.elapsed() >= PROGRESS_INTERVAL {
             self.reported = Instant::now();
             self.report();
@@ -694,7 +726,27 @@ impl<'a> Job<'a> {
 
     fn wait(&mut self) {
         self.transfer.state = TransferState::Waiting;
+        self.measure();
         self.report();
+    }
+
+    fn measure(&self) {
+        if let Some(meter) = &self.meter {
+            meter.moved.store(self.transfer.transferred, Ordering::Relaxed);
+            meter.waiting.store(self.transfer.state == TransferState::Waiting, Ordering::Relaxed);
+        }
+    }
+
+    /// Para um conjunto de arquivos, medido por quem o envia.
+    pub fn show(&mut self, transferred: u64, waiting: bool) {
+        let state = if waiting { TransferState::Waiting } else { TransferState::Active };
+        let changed = self.transfer.state != state;
+        self.transfer.transferred = transferred;
+        self.transfer.state = state;
+        if changed || self.reported.elapsed() >= PROGRESS_INTERVAL {
+            self.reported = Instant::now();
+            self.report();
+        }
     }
 
     fn continue_from(&mut self, offset: u64) {
@@ -703,9 +755,10 @@ impl<'a> Job<'a> {
             self.transfer.state = TransferState::Active;
             self.report();
         }
+        self.measure();
     }
 
-    fn finish(mut self, result: std::result::Result<Option<PathBuf>, FileError>) {
+    pub fn finish(mut self, result: std::result::Result<Option<PathBuf>, FileError>) {
         self.transfer.state = match result {
             Ok(path) => TransferState::Done { path },
             Err(e) => TransferState::Failed(e),
@@ -809,7 +862,7 @@ mod tests {
         std::fs::write(&source, "oi").unwrap();
         let files = FileTransfers::new(unused.path().into(), Duration::from_secs(20), broadcast::channel(64).0);
         let reconnect = || async { Ok(alive.clone()) };
-        files.send(dead, reconnect, Uuid::new_v4(), Outgoing { id: Uuid::new_v4(), name: "a.txt".into(), requested: false, folder: None, quiet: false }, std::fs::File::open(source).unwrap()).await.unwrap();
+        files.send(dead, reconnect, Uuid::new_v4(), Outgoing { id: Uuid::new_v4(), name: "a.txt".into(), requested: false, folder: None, quiet: false, meter: None }, std::fs::File::open(source).unwrap()).await.unwrap();
         assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"oi");
     }
 

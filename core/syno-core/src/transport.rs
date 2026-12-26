@@ -604,7 +604,7 @@ impl TransportManager {
                     return;
                 }
             };
-            let outgoing = Outgoing { id, name, requested: true, folder: None, quiet };
+            let outgoing = Outgoing { id, name, requested: true, folder: None, quiet, meter: None };
             if let Err(e) = self.send_file(session.device_id, Capability::FileManager, outgoing, file).await {
                 tracing::debug!("arquivo pedido não foi: {e}");
             }

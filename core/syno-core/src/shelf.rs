@@ -379,7 +379,7 @@ impl TransportManager {
                 let _ = session.send(Message::ShelfFileMissing { id }).await;
                 return;
             };
-            let outgoing = Outgoing { id, name: item.to_string(), requested: true, folder: None, quiet: true };
+            let outgoing = Outgoing { id, name: item.to_string(), requested: true, folder: None, quiet: true, meter: None };
             if let Err(e) = self.send_file(session.device_id, Capability::Shelf, outgoing, file).await {
                 tracing::debug!("arquivo da prateleira não foi: {e}");
             }

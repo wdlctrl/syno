@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use tauri::{State, AppHandle, Manager};
-use syno_core::{Activity, SyncedFolder, SynoCore, SynoError, TimelineEntry};
+use syno_core::{Activity, FileError, SyncedFolder, SynoCore, SynoError, TimelineEntry};
 use syno_protocol::{DeviceInfo, ShelfContent, Capability, MediaCommand, PhoneControl, Message, ClipboardItem, FileListing, Conversation, MessageAttachment};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -219,6 +219,33 @@ pub async fn send_files(app: AppHandle, state: State<'_, AppState>, device_id: U
         }.map_err(|e| format!("{name}: {}", explain(e)))?;
     }
     Ok(count)
+}
+
+#[derive(serde::Serialize)]
+pub struct FolderResult {
+    name: String,
+    sent: usize,
+    skipped: usize,
+    failed: Vec<String>,
+}
+
+/// Abre o seletor do sistema e envia a pasta escolhida, com tudo dentro. Nulo se nada foi escolhido.
+#[tauri::command]
+pub async fn send_folder(app: AppHandle, state: State<'_, AppState>, device_id: Uuid, folder: String) -> Result<Option<FolderResult>, String> {
+    let (chosen, choice) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_title("Enviar uma pasta").pick_folder(move |folder| {
+        let _ = chosen.send(folder);
+    });
+    let Some(source) = choice.await.ok().flatten() else { return Ok(None) };
+    let source = source.into_path().map_err(|e| e.to_string())?;
+    let done = state.core.send_folder(device_id, &folder, source).await.map_err(|e| match e {
+        SynoError::File(FileError::Cancelled) => "envio cancelado; envie de novo para continuar de onde parou".into(),
+        e => format!("{}; envie de novo para continuar de onde parou", explain(e)),
+    })?;
+    for failure in &done.failed {
+        tracing::warn!("não foi para o telefone: {failure}");
+    }
+    Ok(Some(FolderResult { name: done.name, sent: done.sent, skipped: done.skipped, failed: done.failed }))
 }
 
 #[tauri::command]

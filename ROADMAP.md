@@ -56,6 +56,7 @@ Preenche os espaços "em breve" da tela inicial. Notificações e mídia usam a 
 
 - [x] **M** Aba "arquivos": navegar pelas pastas do telefone, baixar e enviar
 - [x] **P** Criar pastas no telefone pelo PC
+- [x] **M** Enviar pastas inteiras do PC para o telefone
 - [x] **P** Aba "apps": ver os apps instalados (abrir pelo PC fica na etapa 5)
 - [x] **P** Imagens copiadas
 - [ ] **M** Histórico do clipboard, criptografado e sem senhas

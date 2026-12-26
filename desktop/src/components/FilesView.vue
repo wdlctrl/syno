@@ -10,8 +10,11 @@ import { ago, fileSize, plain, shortDate, type CapabilityStatus, type DeviceInfo
 const PAGE = 200;
 const SYNC_ICON = 'M20 11a8 8 0 00-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0014.5 3.5L20 15M20 20v-5h-5';
 
-const props = defineProps<{ device: DeviceInfo; online: boolean; capability?: CapabilityStatus; query: string; synced: SyncedFolder[]; now: number }>();
-const emit = defineEmits<{ toggle: [key: string, enabled: boolean]; notify: [message: string, error?: boolean]; navigated: [] }>();
+const props = defineProps<{ device: DeviceInfo; online: boolean; capability?: CapabilityStatus; query: string; synced: SyncedFolder[]; now: number;
+  /** Não é um evento: um envio longo termina depois de a aba fechar. */
+  notify: (message: string, error?: boolean) => void;
+}>();
+const emit = defineEmits<{ toggle: [key: string, enabled: boolean]; navigated: [] }>();
 /** Relativo à raiz do telefone, que é "". */
 const path = defineModel<string>('path', { required: true });
 
@@ -27,7 +30,7 @@ const nameInput = ref<HTMLInputElement | null>(null);
 const loading = ref(false);
 const error = ref('');
 const creating = ref(false);
-const busy = ref<'download' | 'upload' | null>(null);
+const busy = ref<'download' | 'upload' | 'folder' | null>(null);
 const selected = ref(new Set<string>());
 const orders = { name: 'nome', recent: 'recentes' };
 const order = storedChoice('files-order', orders, 'name');
@@ -106,9 +109,9 @@ async function download() {
   try {
     await invoke('download_files', { deviceId: props.device.id, paths });
     selected.value = new Set();
-    emit('notify', paths.length === 1 ? 'Arquivo baixado, em Downloads/syno' : `${paths.length} arquivos baixados, em Downloads/syno`);
+    props.notify(paths.length === 1 ? 'Arquivo baixado, em Downloads/syno' : `${paths.length} arquivos baixados, em Downloads/syno`);
   } catch (e) {
-    emit('notify', String(e), true);
+    props.notify(String(e), true);
   }
   busy.value = null;
 }
@@ -127,11 +130,11 @@ async function createFolder() {
   try {
     await invoke('create_folder', { deviceId: props.device.id, path: path.value, name });
     newFolder.value = null;
-    emit('notify', `Pasta ${name} criada`);
+    props.notify(`Pasta ${name} criada`);
     await load();
   } catch (e) {
     // O nome fica, para corrigir.
-    emit('notify', String(e), true);
+    props.notify(String(e), true);
   }
   creating.value = false;
 }
@@ -140,9 +143,9 @@ async function createFolder() {
 async function synchronize() {
   show('main');
   try {
-    if (await invoke<boolean>('add_synced_folder', { deviceId: props.device.id, path: path.value })) emit('notify', 'Sincronizando');
+    if (await invoke<boolean>('add_synced_folder', { deviceId: props.device.id, path: path.value })) props.notify('Sincronizando');
   } catch (e) {
-    emit('notify', String(e), true);
+    props.notify(String(e), true);
   }
 }
 
@@ -180,16 +183,16 @@ async function syncNow() {
   try {
     await invoke('sync_folder', { id: current.value!.id });
   } catch (e) {
-    emit('notify', String(e), true);
+    props.notify(String(e), true);
   }
 }
 
 async function stopSync() {
   try {
     await invoke('remove_synced_folder', { id: current.value!.id });
-    emit('notify', 'Sincronização desfeita. Os arquivos ficaram no PC');
+    props.notify('Sincronização desfeita. Os arquivos ficaram no PC');
   } catch (e) {
-    emit('notify', String(e), true);
+    props.notify(String(e), true);
   }
 }
 
@@ -213,9 +216,29 @@ async function upload() {
   const folder = path.value;
   try {
     const count = await invoke<number>('send_files', { deviceId: props.device.id, folder });
-    if (count) emit('notify', count === 1 ? 'Arquivo enviado para o telefone' : `${count} arquivos enviados para o telefone`);
+    if (count) props.notify(count === 1 ? 'Arquivo enviado para o telefone' : `${count} arquivos enviados para o telefone`);
   } catch (e) {
-    emit('notify', String(e), true);
+    props.notify(String(e), true);
+  }
+  busy.value = null;
+  if (path.value === folder) await load();
+}
+
+const files = (n: number) => (n === 1 ? '1 arquivo' : `${n} arquivos`);
+
+async function uploadFolder() {
+  busy.value = 'folder';
+  const folder = path.value;
+  try {
+    const done = await invoke<{ name: string; sent: number; skipped: number; failed: string[] } | null>('send_folder', { deviceId: props.device.id, folder });
+    if (done) {
+      const parts = [`${done.name}: ${files(done.sent)} para o telefone`];
+      if (done.skipped) parts.push(`${done.skipped} já ${done.skipped === 1 ? 'estava' : 'estavam'} lá`);
+      if (done.failed.length) parts.push(`${done.failed.length} não ${done.failed.length === 1 ? 'foi' : 'foram'}, como ${done.failed[0]}`);
+      props.notify(parts.join('; '), !!done.failed.length);
+    }
+  } catch (e) {
+    props.notify(String(e), true);
   }
   busy.value = null;
   if (path.value === folder) await load();
@@ -317,7 +340,8 @@ onUnmounted(() => { request++; });
         <button class="primary" :disabled="!selected.size || !!busy" @click="download">
           {{ busy === 'download' ? 'baixando…' : selected.size ? `baixar ${selected.size}, ${fileSize(selectedSize)}` : 'baixar' }}
         </button>
-        <button class="secondary" :disabled="!!busy || loading" @click="upload">{{ busy === 'upload' ? 'enviando…' : 'enviar para esta pasta' }}</button>
+        <button class="secondary" :disabled="!!busy || loading" @click="upload">{{ busy === 'upload' ? 'enviando…' : 'enviar arquivos' }}</button>
+        <button v-if="canCreate" class="secondary" :disabled="!!busy || loading" @click="uploadFolder">{{ busy === 'folder' ? 'enviando…' : 'enviar uma pasta' }}</button>
         <button v-if="selected.size && !busy" class="link" @click="selected = new Set()">limpar seleção</button>
       </div>
     </template>

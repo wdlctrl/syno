@@ -1035,3 +1035,103 @@ async fn synced_folder_adopts_what_is_already_here() {
     assert_eq!(tree(&s.here), files(&[("igual.txt", "MESMO"), ("outro.txt", "do telefone"), ("outro (versão do PC).txt", "do pc")]));
     assert!(trashed(&s.here).is_empty());
 }
+
+/// Um PC e um telefone que mostra `storage`.
+async fn pc_and_phone(dirs: &[TempDir; 3]) -> (Arc<SynoCore>, Arc<SynoCore>, uuid::Uuid) {
+    let (pc, phone) = (device("pc", &dirs[0]).await, device("phone", &dirs[1]).await);
+    let phone_id = pair(&phone, &pc).await.id;
+    let pc_id = phone.get_paired_devices().await.unwrap()[0].id;
+    pc.toggle_feature(phone_id, Capability::FileManager, true).await.unwrap();
+    phone.toggle_feature(pc_id, Capability::FileManager, true).await.unwrap();
+    phone.set_shared_root(Some(dirs[2].path().into()));
+    std::fs::create_dir(dirs[2].path().join("Musica")).unwrap();
+    (pc, phone, phone_id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whole_folder_is_sent_once_and_in_place() {
+    let dirs = [(); 3].map(|()| TempDir::new().unwrap());
+    let (pc, _phone, phone_id) = pc_and_phone(&dirs).await;
+    let source = TempDir::new().unwrap();
+    let albums = source.path().join("Coleção");
+    std::fs::create_dir_all(albums.join("vazia")).unwrap();
+    for album in 0..50 {
+        let dir = albums.join(format!("Artista {album}/Disco: {album}?"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for song in 0..24 {
+            std::fs::write(dir.join(format!("{song:02} - canção.mp3")), format!("{album}-{song}")).unwrap();
+        }
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&albums, albums.join("volta")).unwrap();
+
+    let mut events = pc.subscribe();
+    let watching = tokio::spawn(async move {
+        let mut ids = std::collections::HashSet::new();
+        loop {
+            match events.recv().await {
+                Ok(CoreEvent::Transfer(t)) => {
+                    ids.insert(t.id);
+                    assert!(t.transferred <= t.size, "{t:?}");
+                    if matches!(t.state, TransferState::Done { .. }) {
+                        return (ids.len(), t.name);
+                    }
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(e) => panic!("{e}"),
+            }
+        }
+    });
+    let sent = pc.send_folder(phone_id, "Musica", albums.clone()).await.unwrap();
+    assert_eq!(sent, FolderSent { name: "Coleção".into(), sent: 1200, skipped: 0, failed: vec![] });
+    assert_eq!(watching.await.unwrap(), (1, "Coleção".into()), "uma linha só no andamento");
+    let there = dirs[2].path().join("Musica/Coleção");
+    let copied = tree(&there);
+    assert_eq!(copied.len(), 1200);
+    assert_eq!(copied["Artista 7/Disco_ 7_/03 - canção.mp3"], "7-3");
+    assert!(there.join("vazia").is_dir() && !there.join("volta").exists());
+
+    // De novo: só vai o que falta, e nada é trocado nem repetido.
+    std::fs::remove_file(there.join("Artista 7/Disco_ 7_/03 - canção.mp3")).unwrap();
+    let again = pc.send_folder(phone_id, "Musica", albums).await.unwrap();
+    assert_eq!((again.sent, again.skipped), (1, 1199));
+    assert_eq!(tree(&there), copied);
+
+    assert!(pc.send_folder(phone_id, "nada", source.path().into()).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folder_survives_a_drop_and_stops_when_cancelled() {
+    let dirs = [(); 3].map(|()| TempDir::new().unwrap());
+    let (pc, _phone, phone_id) = pc_and_phone(&dirs).await;
+    let source = TempDir::new().unwrap();
+    let videos = source.path().join("videos");
+    std::fs::create_dir(&videos).unwrap();
+    let content = noise(60_000_000);
+    for n in 0..4 {
+        std::fs::write(videos.join(format!("{n}.mp4")), &content).unwrap();
+    }
+    let send = || tokio::spawn({
+        let (pc, videos) = (pc.clone(), videos.clone());
+        async move { pc.send_folder(phone_id, "Musica", videos).await }
+    });
+    let there = dirs[2].path().join("Musica/videos");
+    let complete = || std::fs::read_dir(&there).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
+
+    let mut events = pc.subscribe();
+    let sending = send();
+    let t = next_transfer(&mut events, |t| t.transferred > 70_000_000).await;
+    pc.cancel_transfer(t.id);
+    assert!(matches!(sending.await.unwrap(), Err(SynoError::File(FileError::Cancelled))));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let kept = complete();
+    assert!(!kept.is_empty() && kept.len() < 4 && kept.iter().all(|n| n.ends_with(".mp4")), "{kept:?}");
+
+    let sending = send();
+    next_transfer(&mut events, |t| t.state == TransferState::Active && t.transferred > 60_000_000 * kept.len() as u64 + 1_000_000).await;
+    pc.session_manager().close_session(phone_id, 0, "queda").await;
+    let sent = timeout(Duration::from_secs(40), sending).await.unwrap().unwrap().unwrap();
+    assert_eq!((sent.sent, sent.skipped, sent.failed.len()), (4 - kept.len(), kept.len(), 0));
+    assert_eq!(complete().len(), 4);
+    assert!((0..4).all(|n| std::fs::read(there.join(format!("{n}.mp4"))).unwrap() == content));
+}

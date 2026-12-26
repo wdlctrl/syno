@@ -426,7 +426,7 @@ onUnmounted(() => {
         @update:path="folders[selected!.id] = $event"
         @navigated="query = ''"
         @toggle="toggle"
-        @notify="notify"
+        :notify="notify"
       />
 
       <AppsView

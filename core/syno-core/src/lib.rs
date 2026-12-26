@@ -12,6 +12,7 @@ pub mod session;
 pub mod capability;
 mod browse;
 mod folders;
+mod send_folder;
 mod shelf;
 pub mod storage;
 mod timeline;
@@ -27,6 +28,7 @@ pub use session::*;
 pub use capability::*;
 pub use storage::*;
 pub use folders::SyncedFolder;
+pub use send_folder::FolderSent;
 pub use shelf::ShelfEntry;
 pub use timeline::{Activity, TimelineEntry};
 pub use transport::*;
@@ -405,13 +407,13 @@ impl SynoCore {
     /// retomando de onde parou se a conexão cair no meio.
     /// O andamento sai em `CoreEvent::Transfer`.
     pub async fn send_file(&self, device_id: Uuid, name: &str, file: std::fs::File) -> Result<()> {
-        let outgoing = files::Outgoing { id: Uuid::new_v4(), name: name.into(), requested: false, folder: None, quiet: false };
+        let outgoing = files::Outgoing { id: Uuid::new_v4(), name: name.into(), requested: false, folder: None, quiet: false, meter: None };
         self.transport.send_file(device_id, Capability::FileTransfer, outgoing, file).await
     }
 
     /// Como `send_file`, mas grava em uma pasta que o outro lado mostra.
     pub async fn send_file_to(&self, device_id: Uuid, folder: &str, name: &str, file: std::fs::File) -> Result<()> {
-        let outgoing = files::Outgoing { id: Uuid::new_v4(), name: name.into(), requested: false, folder: Some(folder.into()), quiet: false };
+        let outgoing = files::Outgoing { id: Uuid::new_v4(), name: name.into(), requested: false, folder: Some(folder.into()), quiet: false, meter: None };
         self.transport.send_file(device_id, Capability::FileManager, outgoing, file).await
     }
 

@@ -278,6 +278,8 @@ private fun FeatureRow(feature: Feature, onToggle: (Boolean) -> Unit) {
     }
 }
 
+private val isXiaomi = Build.MANUFACTURER.equals("xiaomi", ignoreCase = true)
+
 @Composable
 private fun NotificationSettings(state: SynoState, query: String, onOpenAccess: () -> Unit, onOpenAppInfo: () -> Unit, onMute: (String, Boolean) -> Unit) {
     SynoSection("notificações e mídia no PC") {
@@ -296,6 +298,11 @@ private fun NotificationSettings(state: SynoState, query: String, onOpenAccess: 
                 SynoButton("abrir informações do app", onOpenAppInfo)
             }
             return@SynoSection
+        }
+        if (state.notificationsStuck) {
+            Text("o Android não religou a leitura das notificações. tire o acesso do syno e dê de novo", style = mono())
+            if (isXiaomi) Text("para isso não se repetir, ligue \"início automático\" nas informações do app", style = mono())
+            SynoButton("abrir o acesso", onOpenAccess)
         }
         Text("o que estiver desligado aqui não sai do telefone", style = mono())
         val apps = state.notificationApps.filter { it.label.contains(query, ignoreCase = true) }
@@ -341,8 +348,8 @@ private fun Settings(
             SynoButton("dar acesso", onOpenSilenceAccess)
         }
         // A Xiaomi impede os apps de iniciar sozinhos e não informa se o usuário já liberou.
-        if (Build.MANUFACTURER.equals("xiaomi", ignoreCase = true)) SynoSection("voltar sozinho") {
-            Text("para o syno voltar depois de reiniciar o telefone, ligue \"início automático\" nas informações do app", style = mono())
+        if (isXiaomi) SynoSection("voltar sozinho") {
+            Text("para o syno e as notificações voltarem depois de reiniciar o telefone ou atualizar o app, ligue \"início automático\" nas informações do app", style = mono())
             SynoButton("abrir informações do app", onOpenAppInfo)
         }
         SynoSection("tema") {

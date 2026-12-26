@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import CycleButton from './CycleButton.vue';
 import FileThumb from './FileThumb.vue';
-import SyncedFolders from './SyncedFolders.vue';
+import SyncStatus from './SyncStatus.vue';
 import { hasThumbnail } from '../thumbnails';
 import { storedChoice } from '../stored';
 import { fileSize, plain, shortDate, type CapabilityStatus, type DeviceInfo, type FileEntry, type SyncedFolder } from '../api';
@@ -109,13 +109,27 @@ async function download() {
 /** O PC pergunta onde guardar. */
 async function synchronize() {
   try {
-    if (await invoke<boolean>('add_synced_folder', { deviceId: props.device.id, path: path.value })) emit('notify', 'Sincronizando. Acompanhe em arquivos, na pasta telefone');
+    if (await invoke<boolean>('add_synced_folder', { deviceId: props.device.id, path: path.value })) emit('notify', 'Sincronizando');
   } catch (e) {
     emit('notify', String(e), true);
   }
 }
 
-const isSynced = computed(() => props.synced.some((f) => path.value === f.remote || path.value.startsWith(`${f.remote}/`)));
+/** A sincronização que cobre a pasta aberta, seja ela ou uma acima. */
+const current = computed(() => props.synced.find((f) => path.value === f.remote || path.value.startsWith(`${f.remote}/`)));
+
+/** O que o ícone da pasta diz; vazio se ela não tem a ver com sincronização. */
+function syncMark(entry: FileEntry): { state: 'ok' | 'busy' | 'problem' | 'inside'; label: string } | null {
+  if (!entry.is_dir) return null;
+  const full = join(entry.name);
+  const own = props.synced.find((f) => full === f.remote);
+  if (own?.progress) return { state: 'busy', label: 'sincronizando' };
+  if (own?.problem) return { state: 'problem', label: 'sincronizada, com problema' };
+  if (own) return { state: 'ok', label: 'sincronizada' };
+  return props.synced.some((f) => f.remote.startsWith(`${full}/`)) ? { state: 'inside', label: 'tem pasta sincronizada dentro' } : null;
+}
+
+const marks = computed(() => new Map(rows.value.slice(0, shown.value).map((e) => [e.name, syncMark(e)])));
 
 const rowsSelected = () => entries.value.filter((e) => selected.value.has(e.name)).map((e) => e.name);
 
@@ -147,7 +161,6 @@ onUnmounted(() => { request++; });
 
 <template>
   <main class="files">
-    <SyncedFolders v-if="synced.length && !path && capability?.enabled" :folders="synced" :online="online" :now="now" @open="go" @notify="(m, e) => emit('notify', m, e)" />
     <div v-if="message" class="notice">
       <p>{{ message }}</p>
       <button v-if="capability?.available && !capability.enabled" class="primary" @click="emit('toggle', 'FileManager', true)">ligar</button>
@@ -161,13 +174,15 @@ onUnmounted(() => { request++; });
           </template>
         </nav>
         <div class="tools">
-          <button v-if="path && !error && !isSynced" class="link" title="Trazer para uma pasta do PC e manter igual" @click="synchronize">sincronizar esta pasta</button>
+          <button v-if="path && !error && !current" class="link" title="Trazer para uma pasta do PC e manter igual" @click="synchronize">sincronizar esta pasta</button>
           <button v-if="hiddenCount" class="link" :aria-pressed="hidden" @click="hidden = !hidden">{{ hidden ? 'esconder ocultos' : `mostrar ocultos, ${hiddenCount}` }}</button>
           <CycleButton v-model="view" label="ver" :options="views" />
           <CycleButton v-model="order" label="ordem" :options="orders" />
           <button class="link" :disabled="loading" @click="load">atualizar</button>
         </div>
       </div>
+
+      <SyncStatus v-if="current" :key="current.id" :folder="current" :online="online" :now="now" @notify="(m, e) => emit('notify', m, e)" />
 
       <div v-if="error" class="notice">
         <p>{{ error }}</p>
@@ -186,6 +201,9 @@ onUnmounted(() => { request++; });
           <FileThumb v-if="view === 'blocks' && thumbnails && !e.is_dir && hasThumbnail(e.name)" :key="`${join(e.name)}|${e.modified}`" :device-id="device.id" :path="join(e.name)" :version="`${e.modified}|${e.size}`" :selected="selected.has(e.name)" />
           <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path :d="e.is_dir ? 'M3 6h6l2 2h10v11H3z' : selected.has(e.name) ? 'M5 12.5l4.5 4.5L19 7.5' : 'M14 3H6v18h12V7zM14 3v4h4'" /></svg>
           <span class="name" :title="e.name">{{ e.name }}</span>
+          <span v-if="marks.get(e.name)" class="sync" :class="marks.get(e.name)!.state" role="img" :aria-label="marks.get(e.name)!.label" :title="marks.get(e.name)!.label">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 00-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0014.5 3.5L20 15M20 20v-5h-5" /></svg>
+          </span>
           <span class="mono size">{{ e.is_dir ? '' : fileSize(e.size) }}</span>
           <span class="mono date">{{ e.modified ? shortDate(e.modified) : '' }}</span>
         </button>
@@ -217,11 +235,22 @@ onUnmounted(() => { request++; });
 .entry.on { background: var(--surface); }
 .entry.on svg { color: var(--accent-text); }
 .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync { flex: none; display: grid; }
+.list .entry .name { flex: 0 1 auto; }
+.list .entry .sync { margin-right: auto; }
+.list .entry .name:not(:has(+ .sync)) { margin-right: auto; }
+.entry .sync svg, .blocks .entry .sync svg { width: 16px; height: 16px; margin: 0; stroke-width: 1.6; color: var(--accent-text); }
+.entry .sync.inside svg { color: var(--faint); }
+.entry .sync.problem svg { color: var(--danger); }
+.sync.busy svg { animation: turn 1.6s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sync.busy svg { animation: none; } }
+.blocks .sync { position: absolute; top: 16px; right: 16px; }
 .size { width: 76px; text-align: right; }
 .date { width: 104px; text-align: right; }
 .list .link, .list .faint { margin-left: 12px; }
 .blocks { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 12px; padding: 6px 0 12px; }
-.blocks .entry { overflow: hidden; min-width: 0; min-height: 136px; padding: 16px; border-radius: 16px; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 4px; background: var(--surface); }
+.blocks .entry { position: relative; overflow: hidden; min-width: 0; min-height: 136px; padding: 16px; border-radius: 16px; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 4px; background: var(--surface); }
 .blocks .entry:hover, .blocks .entry.on { background: var(--raised); }
 .blocks .entry svg { width: 32px; height: 32px; margin-bottom: 8px; stroke-width: 1.2; }
 .blocks .name { flex: none; width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }

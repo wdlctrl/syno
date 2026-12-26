@@ -35,30 +35,18 @@ class Mirrored(val item: PhoneNotification, val audible: Boolean, val alertsOnce
 class NotificationListener : NotificationListenerService() {
     private val appIcons = HashMap<String, ByteArray?>()
 
-    var media: MediaWatcher? = null
-        private set
-
     override fun onListenerConnected() {
         current = this
-        if (media == null) media = MediaWatcher(this) { syno.mediaChanged() }.also { it.start() }
         syno.notificationsChanged()
     }
 
     override fun onListenerDisconnected() {
         if (current === this) current = null
-        stopMedia()
         syno.notificationsChanged()
-        syno.mediaChanged()
-    }
-
-    private fun stopMedia() {
-        media?.stop()
-        media = null
     }
 
     override fun onDestroy() {
         if (current === this) current = null
-        stopMedia()
         super.onDestroy()
     }
 

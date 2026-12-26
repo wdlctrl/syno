@@ -15,6 +15,7 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.scale
 import com.wdlctrl.syno.ffi.PhoneMedia
@@ -29,11 +30,15 @@ private val PLAYING = setOf(
     PlaybackState.STATE_SKIPPING_TO_NEXT, PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
 )
 
-/** Acompanha os players do aparelho. O Android só permite com o acesso às notificações. */
+/**
+ * Acompanha os players do aparelho. O Android só permite com o acesso às notificações, mas não
+ * exige que ele tenha ligado o [NotificationListener], o que a Xiaomi às vezes impede.
+ */
 class MediaWatcher(private val context: Context, private val onChange: () -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
     private val sessions = context.getSystemService(MediaSessionManager::class.java)
     private val listener = ComponentName(context, NotificationListener::class.java)
+    private var watching = false
     @Volatile
     private var controllers: List<MediaController> = emptyList()
 
@@ -49,7 +54,19 @@ class MediaWatcher(private val context: Context, private val onChange: () -> Uni
         override fun onReceive(context: Context, intent: Intent) = onChange()
     }
 
-    fun start() {
+    /** Acompanha enquanto houver acesso; pode ser chamado de novo a qualquer momento. */
+    @Synchronized
+    fun update(granted: Boolean) {
+        if (granted == watching) return
+        try {
+            if (granted) start() else stop()
+            watching = granted
+        } catch (e: SecurityException) {
+            Log.w("syno", "o acesso aos players acabou de ser retirado", e)
+        }
+    }
+
+    private fun start() {
         sessions.addOnActiveSessionsChangedListener(sessionsChanged, listener, handler)
         ContextCompat.registerReceiver(
             context, volumeChanged, IntentFilter("android.media.VOLUME_CHANGED_ACTION"), ContextCompat.RECEIVER_NOT_EXPORTED,
@@ -57,7 +74,7 @@ class MediaWatcher(private val context: Context, private val onChange: () -> Uni
         handler.post { follow(active()) }
     }
 
-    fun stop() {
+    private fun stop() {
         sessions.removeOnActiveSessionsChangedListener(sessionsChanged)
         context.unregisterReceiver(volumeChanged)
         handler.post { follow(emptyList()) }

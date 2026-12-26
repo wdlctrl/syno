@@ -46,6 +46,8 @@ data class SynoState(
     val transfers: List<Transfer> = emptyList(),
     /** O usuário deu ao syno o acesso às notificações nos ajustes do Android. */
     val notificationAccess: Boolean = false,
+    /** O acesso foi dado, mas o sistema não ligou a leitura das notificações. */
+    val notificationsStuck: Boolean = false,
     val notificationApps: List<NotificationApp> = emptyList(),
     /** Acesso ao "não perturbe", para pôr em silêncio pelo PC. */
     val canSilence: Boolean = false,
@@ -94,6 +96,9 @@ class SynoRepository(private val app: Context) : EventListener {
 
     private val mediaSignal = Channel<Unit>(Channel.CONFLATED)
     private val mediaLock = Mutex()
+    private val media = MediaWatcher(app) { mediaChanged() }
+    @Volatile
+    private var running = false
     private var sentMedia: PhoneMedia? = null
     private var sentMediaAccess: Boolean? = null
 
@@ -141,12 +146,16 @@ class SynoRepository(private val app: Context) : EventListener {
 
     fun start() = launch {
         controls.start()
+        running = true
+        refreshAccess()
         node().start()
         refresh()
     }
 
     fun stop() = launch {
         controls.stop()
+        running = false
+        media.update(false)
         ringer.stop()
         node().stop()
         refresh()
@@ -205,9 +214,12 @@ class SynoRepository(private val app: Context) : EventListener {
 
     /** Relê o acesso, que muda fora do app, e a lista de apps. */
     fun refreshAccess() = launch {
+        val granted = NotificationListener.isGranted(app)
+        media.update(granted && running)
         _state.update {
             it.copy(
-                notificationAccess = NotificationListener.isGranted(app),
+                notificationAccess = granted,
+                notificationsStuck = granted && NotificationListener.current == null,
                 notificationApps = choices.all(),
                 canSilence = PhoneControls.canSilence(app),
                 canBrowse = canBrowseFiles(app),
@@ -277,7 +289,7 @@ class SynoRepository(private val app: Context) : EventListener {
 
     /** A capa só vai junto quando muda ou quando um PC pede tudo. */
     private suspend fun publishMedia(everything: Boolean = false) = mediaLock.withLock {
-        val now = NotificationListener.current?.media?.read(choices)
+        val now = media.read(choices)
         val before = sentMedia
         val granted = NotificationListener.isGranted(app)
         if (!everything && now == null && before == null && granted == sentMediaAccess) return@withLock
@@ -547,7 +559,7 @@ class SynoRepository(private val app: Context) : EventListener {
                 is Event.TorchChanged -> controls.setTorch(event.on)
                 Event.MediaRequested -> publishMedia(everything = true)
                 is Event.MediaCommanded -> {
-                    NotificationListener.current?.media?.control(choices, event.command)
+                    media.control(choices, event.command)
                     mediaChanged()
                 }
                 is Event.NotificationDismissed -> NotificationListener.current?.dismiss(event.id)
